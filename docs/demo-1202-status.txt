@@ -18,7 +18,11 @@
 11/29 22:01 KST, 기존 전용 데모 /health 정상, /health/db connected.
 실행 commit 1375bd2, LIVE_ALGORITHM=f-cd, 위험 분석 true, 의자 유지 3000ms.
 발목 상한 0.15m, 발목 투영 0.08m, 거리 1.0/0.5m 확인.
-이번 새 설정은 아직 배포하지 않았다. 확인 원문: 주 작업 위치 output/demo-dec02-health.json.
+위 내용은 배포 전 확인이다. 이후 사용자 승인으로 793890e를 전용 시연 서버에 배포했다.
+외부 /health의 commit=793890e와 /health/db connected, f-cd, 위험 분석 true, 판정 대상 두 설정 true를 확인했다.
+사람–물체만 판정하는 기능은 제공하지만 기존 시연 설정은 두 종류 모두 켜짐으로 유지했다.
+기존 DB를 백업했고 배포 전후 frame_bundles 7684건, detections 46714건을 확인했다. 마이그레이션 파일 변경은 없다.
+확인 원문: 주 작업 위치 output/demo-dec02-deployment-verification.json. PR: https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/pull/128
 이는 12/1·12/2 가동 확인을 대신하지 않는다. 각 당일 health/DB/실행 커밋과 선택 장면 완주를 다시 확인한다.
 
 #74 구역 목록
@@ -34,7 +38,8 @@ GET /dashboard/areas와 area_id별 필터는 이번 시연 범위에서 제외�
 README 브랜치
 원격 docs/ai-readme-readability=9d04e51, 이 head의 PR 조회 결과 없음.
 develop에는 후속 README PR #85·#120이 병합돼 있다. 오래된 브랜치의 추가분을 그대로 PR로 올리지 않는다.
-현재 최신 README에 필요한 미반영 내용만 별도 추출할지는 후속으로 결정한다. 이번에 push하지 않았다.
+현재 최신 README에 필요한 미반영 내용만 별도 추출할지는 후속으로 결정한다. 오래된 README 브랜치는 push·PR하지 않았다.
+이번 시연 준비 브랜치 feat/demo-dec02-readiness는 사용자 승인 후 push하고 PR #128을 만들었다. develop 병합·운영 배포는 하지 않았다.
 
 12/1 종단 리허설에서 남길 증거
 1. 근찬과 녹화 폴더·촬영 캘리브레이션·새 session/profile/algorithm·지도 frame을 일치시킨다.
@@ -52,3 +57,6 @@ develop에는 후속 README PR #85·#120이 병합돼 있다. 오래된 브랜�
 - 화·수 당일 서버 점검은 예정 작업이며 지금 완료했다고 기록하지 않는다.
 
 검증 명령: 별도 SQLite DATABASE_URL에서 python -m pytest --confcutdir=. --rootdir=. backend/tests -q 및 ai/tests -q를 각각 실행한다. 상위 C:/conftest.py의 외부 의존성을 제외해 저장소 범위로 실행했다. PostgreSQL 검증은 이번에 실행하지 않았다.
+최종 로컬 결과: 백엔드 202개·엣지 76개 통과.
+#125·#126은 이미 develop에 병합된 상태로 확인했고 병합 후 리뷰를 게시했다. #125에서 추가 결함은 발견하지 못했다. #126의 --skip-prepare/--session 누락 및 모드 동시 지정은 차단하도록 수정했다.
+이번 변경은 SW 등록을 다루지 않는다. 실제 녹화·가중치를 이 작업 공간에서 재생하지 않았으므로 화면 종단 완료로 보고하지 않는다.
