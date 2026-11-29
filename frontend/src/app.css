@@ -346,6 +346,10 @@
 .btn:disabled { opacity: 0.6; cursor: default; }
 .btn--ghost { background: transparent; }
 .btn--large { flex: 1 1 160px; min-height: 48px; font-size: 14px; font-weight: 600; border-radius: 10px; }
+/* 위험 대응 버튼: 급할 때 바로 누를 수 있게 크게 */
+.btn--xl { min-height: 64px; font-size: 17px; font-weight: 700; border-radius: 10px; }
+.action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.alert-card .btn { min-height: 44px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
 
 .btn--danger {
   background: var(--danger);
@@ -608,7 +612,8 @@
   gap: 6px;
 }
 
-.danger-modal__snapshot .floor-plan { max-height: 300px; }
+.danger-modal__snapshot .floor-plan { max-height: 240px; }
+.danger-modal__snapshot .camera-feed__frame { max-height: 260px; }
 
 .stat-grid {
   margin: 0;

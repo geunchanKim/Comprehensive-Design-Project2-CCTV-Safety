@@ -5,6 +5,13 @@ import type { Alert, AreaSnapshot, AreaSummary, Camera, TrackedObject } from '..
 import { alertBasis, alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
 import FloorPlan from './FloorPlan'
 
+const ACTIONS: [string | null, string][] = [
+  ['radio', '현장 무전 지시'],
+  ['dispatch', '담당자 출동'],
+  ['false-positive', '오탐'],
+  [null, '확인만'],
+]
+
 // 미확인 위험이 이 시간 넘게 남아 있으면 안전관리자에게 상위 알림 (백엔드 구현 예정)
 const ESCALATE_AFTER_MS = 30_000
 
@@ -38,7 +45,6 @@ interface AlertProps {
 function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProps) {
   const [snapshot, setSnapshot] = useState<AreaSnapshot | null>(null)
   const [cameras, setCameras] = useState<Camera[]>([])
-  const [action, setAction] = useState('')
   const [busy, setBusy] = useState(false)
   // 구역으로 이동하면 팝업을 오른쪽 아래로 접는다. 확인 전까지는 사라지지 않는다
   const [docked, setDocked] = useState(false)
@@ -62,10 +68,11 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
   const live = pickLiveCamera(cameras, involved)
   const showVideo = live?.streamUrl !== undefined && failedSrc !== live.streamUrl
 
-  const confirm = async () => {
+  // 조치 버튼 하나로 조치 기록과 확인을 같이 한다
+  const confirm = async (action: string | null) => {
     setBusy(true)
     try {
-      await onAcknowledge(alert.alertId, action || null)
+      await onAcknowledge(alert.alertId, action)
     } finally {
       setBusy(false)
     }
@@ -80,7 +87,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
           <span className="muted small"> · {area?.name ?? alert.areaId}{moreCount > 0 ? ` 외 ${moreCount}건` : ''}</span>
         </span>
         <button type="button" className="btn" onClick={() => setDocked(false)}>자세히</button>
-        <button type="button" className="btn btn--danger" onClick={confirm} disabled={busy}>확인</button>
+        <button type="button" className="btn btn--danger" onClick={() => confirm(null)} disabled={busy}>확인</button>
       </aside>
     )
   }
@@ -145,20 +152,17 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
               : <>안전관리자에게 알림을 보냈습니다</>}
           </p>
 
-          <label className="field">
-            조치 (선택)
-            <select value={action} onChange={(e) => setAction(e.target.value)}>
-              <option value="">선택 안 함</option>
-              <option value="radio">현장 무전으로 지시</option>
-              <option value="dispatch">현장 담당자 출동</option>
-              <option value="false-positive">오탐 (위험 아님)</option>
-            </select>
-          </label>
-
-          <div className="btn-row">
-            <Link to={`/areas/${alert.areaId}`} className="btn btn--large" onClick={() => setDocked(true)}>구역으로 이동</Link>
-            <button ref={confirmRef} type="button" className="btn btn--large btn--danger" onClick={confirm} disabled={busy}>확인</button>
+          {/* 위급할 때 한 번에 누를 수 있게 조치마다 큰 버튼. 누르면 그 조치로 확인된다.
+              처음 초점은 "확인만"에 둬서 Enter를 잘못 눌러도 엉뚱한 조치가 기록되지 않게 한다 */}
+          <div className="action-grid" role="group" aria-label="조치하고 확인">
+            {ACTIONS.map(([value, text]) => (
+              <button key={text} ref={value === null ? confirmRef : undefined} type="button"
+                className={`btn btn--xl${value === 'radio' ? ' btn--danger' : ''}`} onClick={() => confirm(value)} disabled={busy}>
+                {text}
+              </button>
+            ))}
           </div>
+          <Link to={`/areas/${alert.areaId}`} className="btn" onClick={() => setDocked(true)}>확인하지 않고 구역으로 이동</Link>
           <p className="muted small center">확인한 사람과 시각이 이벤트 기록에 남습니다 · 위험이 끝나도 확인 전까지 닫히지 않습니다</p>
         </div>
       </section>
