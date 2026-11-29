@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import { dataSource } from '../api/source'
 import type { AreaSnapshot, Camera, ClassInfo, ZoneState } from '../api/types'
 import AlertCard from '../components/AlertCard'
+import CameraFeed from '../components/CameraFeed'
 import { useShell } from '../hooks/useShell'
 import FloorPlan, { type FloorPlanLayers } from '../components/FloorPlan'
 import { usePolling } from '../hooks/usePolling'
@@ -56,7 +57,7 @@ function AreaView({ areaId }: { areaId: string }) {
   }
 
   return (
-    <div className="page">
+    <div className="page page--fit">
       <header className="topbar">
         <div className="grow">
           <nav aria-label="경로" className="muted small"><Link to="/">전체 현황</Link> › 구역 {areaId}</nav>
@@ -97,8 +98,15 @@ function AreaView({ areaId }: { areaId: string }) {
         <div className="kpi kpi--danger"><span className="muted small">위험</span><span className="kpi__value mono danger-text">{alerts.filter((a) => a.level === 'danger').length}</span></div>
       </section>
 
-      <div className="content-row">
-        <section className="card grow-wide" aria-label="평면도">
+      {/* 왼쪽 카메라 영상 / 가운데 평면도 / 오른쪽 경고. 좁은 화면에서는 위아래로 쌓인다 */}
+      <div className="area-layout">
+        <section className="camera-column" aria-label="카메라 영상">
+          {cameras.length === 0
+            ? <p className="card muted small">{cameraPoll.state === 'loading' ? '카메라 정보를 불러오는 중…' : '카메라 정보가 없습니다.'}</p>
+            : cameras.map((c) => <CameraFeed key={c.cameraId} camera={c} />)}
+        </section>
+
+        <section className="card floor-plan-card" aria-label="평면도">
           <div className="card__head">
             <h2 className="grow">구역 평면도 <span className="muted mono small">{(config.bounds.xMax - config.bounds.xMin).toFixed(1)} × {(config.bounds.yMax - config.bounds.yMin).toFixed(1)} m</span></h2>
             {LAYER_LABELS.map(([key, text]) => (
@@ -112,7 +120,7 @@ function AreaView({ areaId }: { areaId: string }) {
         </section>
 
         <aside className="side-panel">
-          <section className="card" aria-label="이 구역 경고">
+          <section className="card alert-list-card" aria-label="이 구역 경고">
             <h2>이 구역 경고 <span className="muted mono">{alerts.length}</span></h2>
             {sorted.length === 0 && <p className="muted small">진행 중인 경고가 없습니다.</p>}
             {sorted.map((a) => (
@@ -161,10 +169,6 @@ function AreaView({ areaId }: { areaId: string }) {
                   </Fragment>
                 ))}
               </dl>
-              {/* 카메라별 bbox 크롭은 영상 전달 경로가 생기면 붙인다 */}
-              <div className="snap-row">
-                {cameras.map((c) => <div key={c.cameraId} className="placeholder-box">{c.cameraId.toUpperCase()} 스냅샷</div>)}
-              </div>
             </section>
           )}
         </aside>

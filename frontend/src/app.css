@@ -223,6 +223,79 @@
   gap: 16px;
 }
 
+.area-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(420px, 1.6fr) minmax(280px, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.area-layout > .side-panel { max-width: none; }
+
+.camera-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.camera-feed__frame {
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.camera-feed__frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 1100px) {
+  .area-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 넓은 화면에서는 구역 화면을 창 높이에 맞춰 전체 스크롤을 없앤다.
+   넘치는 내용은 각 열 안에서만 스크롤한다 */
+@media (min-width: 1101px) {
+  .page--fit {
+    height: 100vh;
+    box-sizing: border-box;
+    padding-bottom: 16px;
+    overflow: hidden;
+  }
+  .page--fit > .area-layout {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .page--fit .camera-column {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  /* 오른쪽 열: 경고 목록만 스크롤하고 선택 객체 카드는 아래에 항상 보이게 둔다 */
+  .page--fit .side-panel { min-height: 0; }
+  .page--fit .side-panel > * { flex: none; }
+  .page--fit .side-panel > .alert-list-card {
+    flex: 0 1 auto;
+    min-height: 120px;
+    overflow-y: auto;
+  }
+  .page--fit .floor-plan-card { min-height: 0; }
+  .page--fit .floor-plan-card .floor-plan {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto !important;
+  }
+}
+
 .card {
   display: flex;
   flex-direction: column;
@@ -312,6 +385,8 @@
 }
 
 .plan-object[role='button'] { cursor: pointer; }
+/* 평면도를 눌렀을 때 글자 선택 하이라이트나 터치 강조가 칸처럼 번쩍이지 않게 막는다 */
+.floor-plan { user-select: none; -webkit-tap-highlight-color: transparent; }
 .plan-object:focus { outline: none; }
 .plan-object:focus-visible circle,
 .plan-object:focus-visible rect { stroke: var(--accent); }
@@ -412,11 +487,6 @@
 
 .detail-list dt { color: var(--muted); }
 .detail-list dd { margin: 0; text-align: right; }
-
-.snap-row {
-  display: flex;
-  gap: 8px;
-}
 
 .placeholder-box {
   flex: 1;
