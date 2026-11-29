@@ -67,7 +67,8 @@ snapshot과 같은 운영 조건의 카메라 정보를 반환한다. `area_id`�
   "yaw_deg": 45,
   "fov_deg": 70,
   "online": true,
-  "last_frame_at_ms": 1793577600080
+  "last_frame_at_ms": 1793577600080,
+  "stream_url": "http://192.168.0.10:8081/cam1.mjpg"
 }
 ```
 
@@ -75,6 +76,9 @@ snapshot과 같은 운영 조건의 카메라 정보를 반환한다. `area_id`�
 - `online`은 객체 검출 여부가 아니라 카메라 프레임 수신 상태다.
 - `online: null`은 상태 미확인을 의미한다.
 - 카메라가 끊기면 해당 구역을 `offline`으로 표시할 수 있어야 한다.
+- `stream_url`(제안)은 카메라 실시간 영상(MJPEG) 주소다. 화면은 `<img>`로 띄운다.
+  영상을 내보내는 엣지가 heartbeat로 알려주고 서버가 그대로 전달하는 방식을 제안한다.
+  없으면 `null`이며, 그동안 프론트는 `VITE_CAMERA_STREAMS` 설정으로 대신한다.
 
 ## 3. 전체 활성 경고
 
