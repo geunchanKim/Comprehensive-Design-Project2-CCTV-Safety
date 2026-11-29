@@ -193,3 +193,17 @@ See [configuration, alert lifecycle and position source](specs/live-alert-contin
 ## Chair position provenance
 
 C/f-cd retains missing chairs for CHAIR_HOLD_MS (default 3000ms, range 0..10000; 0 disables) before risk calculation. Held positions have `position_source=held`, `position_observed_at_ms` and empty camera_tracks/observations. See [live alert continuity](specs/live-alert-continuity.md) for lifetime, CSV behavior and replay checks.
+# 충돌 판정 대상 설정 (12/2 시연 준비)
+
+`COLLISION_PERSON_PERSON`과 `COLLISION_PERSON_OBJECT`는 각각 사람–사람,
+사람–물체 판정을 제어한다. 두 기본값은 `true`이며 기존 동작을 유지한다.
+사람–물체만 계산하려면 `ENABLE_RISK_ANALYSIS=true`,
+`COLLISION_PERSON_PERSON=false`, `COLLISION_PERSON_OBJECT=true`로 실행한다.
+물체–물체 판정은 지원하지 않는다. 전체 위험 분석 기본값은 계속 `false`다.
+
+F만 켠 경로에서는 전체 위험 분석을 끈 경우 기존처럼 사람–사람만 계산하며,
+이때도 `COLLISION_PERSON_PERSON=false`가 우선한다. 두 종류를 모두 끄면
+snapshot의 `collision_evaluated=false`다. 구역·보호구 판정은 독립적이다.
+`/health`의 `live_settings`와 탐지 결과의 `settings`에 두 설정을 노출한다.
+환경변수 변경은 재시작 후 적용하며 새 세션으로 재생한다. 기존 조건의 저장된
+설정과 다르면 기존 설정 일관성 검사에서 충돌할 수 있다.

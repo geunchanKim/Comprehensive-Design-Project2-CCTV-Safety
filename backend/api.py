@@ -65,6 +65,8 @@ ENABLE_TRACK_PAIR_HOLD = os.getenv("ENABLE_TRACK_PAIR_HOLD", "true").lower() in 
 TRACK_PAIR_CONFIRM_FRAMES = int(os.getenv("TRACK_PAIR_CONFIRM_FRAMES", "3"))
 TRACK_PAIR_IMPROVEMENT_RATIO = float(os.getenv("TRACK_PAIR_IMPROVEMENT_RATIO", "0.9"))
 ENABLE_RISK_ANALYSIS = os.getenv("ENABLE_RISK_ANALYSIS", "false").lower() in {"1", "true", "yes"}
+COLLISION_PERSON_PERSON = os.getenv("COLLISION_PERSON_PERSON", "true").lower() in {"1", "true", "yes"}
+COLLISION_PERSON_OBJECT = os.getenv("COLLISION_PERSON_OBJECT", "true").lower() in {"1", "true", "yes"}
 ENABLE_ANKLE_PAIRING = os.getenv("ENABLE_ANKLE_PAIRING", "true").lower() in {"1", "true", "yes"}
 # improved에 켤 기능 글자 (예: cdfg = 바닥추적 + 한카메라 + 경고유지 + 바닥 짝짓기).
 #   비우면 예전 방식: 바닥 짝짓기 + ENABLE_KALMAN_FILTER·ENABLE_TRACK_PAIR_HOLD·ENABLE_ANKLE_PAIRING
@@ -225,6 +227,8 @@ def _experiment_settings(algorithm: Algorithm):
         "track_pair_confirm_frames": TRACK_PAIR_CONFIRM_FRAMES,
         "track_pair_improvement_ratio": TRACK_PAIR_IMPROVEMENT_RATIO,
         "risk_analysis": ENABLE_RISK_ANALYSIS,
+        "collision_person_person": COLLISION_PERSON_PERSON,
+        "collision_person_object": COLLISION_PERSON_OBJECT,
         "min_ankle_confidence": MIN_ANKLE_CONFIDENCE,
         "warning_distance_m": WARNING_DISTANCE_M,
         "danger_distance_m": DANGER_DISTANCE_M,
@@ -966,6 +970,8 @@ def _store_detections(body: DetectionBundleIn, db: Session, algorithm: Algorithm
             if first["cls"] != "person" and second["cls"] != "person":
                 continue
             people = first["cls"] == "person" and second["cls"] == "person"
+            if (people and not COLLISION_PERSON_PERSON) or (not people and not COLLISION_PERSON_OBJECT):
+                continue
             if not ENABLE_RISK_ANALYSIS and not people:   # F만 켜면 사람-사람 경고만 계산
                 continue
             position1 = [first["world"][axis] for axis in ("x", "y", "z")]
