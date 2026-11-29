@@ -57,6 +57,8 @@ export interface Camera {
   fovDeg: number
   online: boolean | null
   lastFrameAtMs: number | null
+  // 실시간 영상(MJPEG) 주소. 주소 형식이 정해지기 전에는 없다
+  streamUrl?: string
 }
 
 export type ClassShape = 'circle' | 'wide' | 'square'

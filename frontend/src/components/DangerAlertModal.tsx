@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { dataSource } from '../api/source'
-import type { Alert, AreaSnapshot, AreaSummary, Camera } from '../api/types'
-import { alertTitle, formatClock, KIND_TEXT } from '../lib/safety'
+import type { Alert, AreaSnapshot, AreaSummary, Camera, TrackedObject } from '../api/types'
+import { alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
 import FloorPlan from './FloorPlan'
 
 // 미확인 위험이 이 시간 넘게 남아 있으면 안전관리자에게 상위 알림 (백엔드 구현 예정)
@@ -43,6 +43,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
   // 구역으로 이동하면 팝업을 오른쪽 아래로 접는다. 확인 전까지는 사라지지 않는다
   const [docked, setDocked] = useState(false)
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const [failedSrc, setFailedSrc] = useState<string>()
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -54,6 +55,12 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
 
   const remainingS = Math.ceil((ESCALATE_AFTER_MS - (nowMs - alert.startedAtMs)) / 1000)
   const title = snapshot ? alertTitle(alert, snapshot.objects, snapshot.config.zones, snapshot.classes) : KIND_TEXT[alert.kind]
+  // 위험에 걸린 객체가 보이는 카메라의 실시간 영상을 보여준다. 영상이 없거나 실패하면 평면도로 대신한다
+  const involved = snapshot
+    ? snapshot.objects.filter((o) => o.objectId === alert.object1Id || o.objectId === alert.object2Id)
+    : []
+  const live = pickLiveCamera(cameras, involved)
+  const showVideo = live?.streamUrl !== undefined && failedSrc !== live.streamUrl
 
   const confirm = async () => {
     setBusy(true)
@@ -104,11 +111,28 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
           </dl>
 
           <figure className="danger-modal__snapshot">
-            <figcaption className="muted small">발생 순간 평면도{area ? ` · ${area.name}` : ''}</figcaption>
-            {snapshot ? (
+            {showVideo && live ? (
+              <>
+                <figcaption className="muted small">
+                  실시간 영상 · {live.cameraId.toUpperCase()}
+                  {involved.filter((o) => o.cameraTracks[live.cameraId] !== undefined).map((o) => (
+                    <span key={o.objectId}> · {snapshot ? objectName(o, snapshot.classes) : `#${o.objectId}`} = 영상 #{o.cameraTracks[live.cameraId]}</span>
+                  ))}
+                </figcaption>
+                <div className="camera-feed__frame">
+                  <img src={live.streamUrl} alt={`${live.cameraId.toUpperCase()} 실시간 영상, ${title}`} onError={() => setFailedSrc(live.streamUrl)} />
+                </div>
+              </>
+            ) : snapshot ? (
+              <>
+                <figcaption className="muted small">
+                  발생 순간 평면도{area ? ` · ${area.name}` : ''}
+                  {live && <> · 영상을 불러오지 못해 평면도로 표시</>}
+                </figcaption>
               <FloorPlan compact label={`${area?.name ?? ''} 평면도, ${title}`} config={snapshot.config} cameras={cameras}
                 classes={snapshot.classes} objects={snapshot.objects} alerts={[alert]}
                 layers={{ trail: false, fov: false, zones: true }} />
+              </>
             ) : (
               <div className="placeholder-box">평면도 불러오는 중…</div>
             )}
@@ -139,4 +163,12 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
       </section>
     </div>
   )
+}
+
+// 위험에 걸린 객체를 가장 많이 보는 카메라 중 영상 주소가 있고 끊기지 않은 것
+function pickLiveCamera(cameras: Camera[], objects: TrackedObject[]) {
+  const seen = (c: Camera) => objects.filter((o) => o.cameraTracks[c.cameraId] !== undefined).length
+  return cameras
+    .filter((c) => c.streamUrl !== undefined && c.online !== false && seen(c) > 0)
+    .sort((a, b) => seen(b) - seen(a))[0]
 }

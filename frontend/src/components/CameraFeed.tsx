@@ -2,9 +2,12 @@ import { useState } from 'react'
 import type { Camera } from '../api/types'
 
 // 카메라 한 대의 실시간 영상 칸. 영상은 MJPEG 주소를 <img>로 띄운다.
-// 주소 형식이 정해지기 전에는 src 없이 빈 칸으로 둔다
-export default function CameraFeed({ camera, src }: { camera: Camera; src?: string }) {
-  const [failed, setFailed] = useState(false)
+// 주소(camera.streamUrl)가 없으면 빈 칸으로 둔다
+export default function CameraFeed({ camera }: { camera: Camera }) {
+  const src = camera.streamUrl
+  // 실패한 주소를 기억해서, 주소가 바뀌면 다시 시도한다
+  const [failedSrc, setFailedSrc] = useState<string>()
+  const failed = src !== undefined && failedSrc === src
   const name = camera.cameraId.toUpperCase()
   const state = camera.online === true ? 'ok' : camera.online === false ? 'offline' : 'unknown'
   const stateText = camera.online === true ? '연결' : camera.online === false ? '끊김' : '상태 미확인'
@@ -17,7 +20,7 @@ export default function CameraFeed({ camera, src }: { camera: Camera; src?: stri
       </div>
       <div className="camera-feed__frame">
         {src && !failed
-          ? <img src={src} alt={`${name} 실시간 영상`} onError={() => setFailed(true)} />
+          ? <img src={src} alt={`${name} 실시간 영상`} onError={() => setFailedSrc(src)} />
           : <span className="muted small">{src ? '영상을 불러오지 못했습니다' : '영상 준비 중'}</span>}
       </div>
     </section>
