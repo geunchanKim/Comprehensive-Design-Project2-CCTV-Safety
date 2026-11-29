@@ -937,3 +937,29 @@ def test_sender_attaches_ppe_with_frame_ts(tmp_path):
     assert cam1["detections"][0]["vest"]["observed_at_ms"] == cam1["ts"] == now - 5   # frame.ts 와 같은 시계
     assert "vest" not in cam2["detections"][0]                                         # 판별기 없는 카메라
     assert meta["ppe_ms"] == {"cam1": 4.0}
+
+
+def test_demo_replay_picks_scene_calibration():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    from demo_replay import calibration_for, scene_parts
+    assert scene_parts("s25/t3") == ("s25", "t3")
+    with pytest.raises(SystemExit):
+        scene_parts("25/3")
+    assert calibration_for("classroom", "s20/t1", None).name == "calib-classroom-1125-calib2.json"   # cam1이 움직이기 전
+    assert calibration_for("classroom", "s25/t3", None).name == "calib-classroom-1125.json"
+    assert calibration_for("corridor", "s40/t1", None).name == "calib-corridor-1125.json"
+
+
+def test_demo_replay_skips_prepared_session(monkeypatch, tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import demo_replay
+    prepared = "classroom-1125-s25-t3-v2"   # 지도만 등록하고 아직 재생하지 않은 세션
+
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/zones"):
+            return types.SimpleNamespace(status_code=200 if params["session_id"] == prepared else 404)
+        return types.SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(demo_replay, "AI", tmp_path)
+    monkeypatch.setattr(demo_replay.requests, "get", fake_get)
+    assert demo_replay.next_session("http://server", "classroom-1125", "s25/t3") == "classroom-1125-s25-t3-v3"
