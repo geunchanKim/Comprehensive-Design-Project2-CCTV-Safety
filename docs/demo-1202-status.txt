@@ -24,7 +24,8 @@
 #74 구역 목록
 위험구역 다각형 GET/PUT /dashboard/zones는 이미 제공한다.
 여러 작업장 목록 GET /dashboard/areas와 area_id별 필터는 미구현이다.
-현재 프론트 httpSource는 조건 하나를 작업장 A로 표시한다. 이번 시연의 다중 작업장 필요 여부를 확인 중이다.
+현재 프론트 httpSource는 조건 하나를 작업장 A로 표시한다. 사용자 확인(11/29): 이번 시연은 한 작업장 A로 진행한다.
+GET /dashboard/areas와 area_id별 필터는 이번 시연 범위에서 제외하고 후속으로 유지한다.
 위험구역 경고 시연을 위해 areas API가 반드시 필요한 것은 아니다.
 
 #87 등록
