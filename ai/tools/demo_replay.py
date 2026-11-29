@@ -97,9 +97,12 @@ def main():
     p.add_argument("--session", help="세션 이름 (없으면 다음 -vN 자동)")
     p.add_argument("--calib", help="캘리브레이션 파일 (ai 기준 경로, 없으면 장면 기본값)")
     p.add_argument("--ppe-weights", default=PPE_V2)
-    p.add_argument("--prepare-only", action="store_true", help="세션 등록만 하고 재생하지 않음")
-    p.add_argument("--skip-prepare", action="store_true", help="이미 등록한 세션으로 재생만")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-only", action="store_true", help="세션 등록만 하고 재생하지 않음")
+    mode.add_argument("--skip-prepare", action="store_true", help="이미 등록한 세션으로 재생만 (--session 필수)")
     a = p.parse_args()
+    if a.skip_prepare and not a.session:
+        p.error("--skip-prepare requires --session for an already prepared session")
 
     folder, prefix, _, bounds = PLACES[a.place]
     rec = AI / folder / a.scene
