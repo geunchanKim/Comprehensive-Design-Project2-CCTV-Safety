@@ -951,14 +951,15 @@ def test_demo_replay_picks_scene_calibration():
 
 
 def test_demo_replay_skips_prepared_session(monkeypatch, tmp_path):
+    from types import SimpleNamespace
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
     import demo_replay
     prepared = "classroom-1125-s25-t3-v2"   # 지도만 등록하고 아직 재생하지 않은 세션
 
     def fake_get(url, params=None, timeout=None):
         if url.endswith("/zones"):
-            return types.SimpleNamespace(status_code=200 if params["session_id"] == prepared else 404)
-        return types.SimpleNamespace(status_code=204)
+            return SimpleNamespace(status_code=200 if params["session_id"] == prepared else 404)
+        return SimpleNamespace(status_code=204)
 
     monkeypatch.setattr(demo_replay, "AI", tmp_path)
     monkeypatch.setattr(demo_replay.requests, "get", fake_get)
