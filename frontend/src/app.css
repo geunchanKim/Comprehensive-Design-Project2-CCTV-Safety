@@ -144,7 +144,7 @@
   border-radius: 10px;
   background: rgba(255, 90, 85, 0.12);
   border: 1px solid rgba(255, 90, 85, 0.55);
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .kpis {
@@ -466,6 +466,47 @@
   font-size: 13px;
 }
 
+/* 위험 경고는 멀리서도 읽히게 크게 */
+.alert-card--danger .alert-card__title { font-size: 16px; font-weight: 700; }
+.alert-card--danger .alert-card__metrics { font-size: 16px; font-weight: 600; color: var(--danger-text); }
+
+/* 경고 근거가 추정 위치일 때 */
+.basis-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px dashed var(--muted);
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+/* 화면 신뢰 상태 (감시 정상 / 일부 제한 / 감시 불가) */
+.trust {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.trust__detail { color: var(--muted); }
+.trust--limited { border-color: rgba(245, 184, 61, 0.6); background: rgba(245, 184, 61, 0.08); }
+.trust--limited b { color: var(--warning); }
+.trust--blind { border-color: var(--danger); background: rgba(255, 90, 85, 0.12); }
+.trust--blind b { color: var(--danger-text); }
+.trust--blind .trust__detail { color: var(--text); }
+
+/* 경고에 걸린 객체가 보이는 카메라 칸 */
+.camera-feed--danger { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.camera-feed--warning { border-color: rgba(245, 184, 61, 0.7); }
+.camera-feed__alert { margin: 0; font-size: 12px; font-weight: 600; }
+.camera-feed--danger .camera-feed__alert { color: var(--danger-text); }
+.camera-feed--warning .camera-feed__alert { color: var(--warning); }
+
 .level-tag {
   padding: 2px 8px;
   border-radius: 4px;
@@ -583,7 +624,7 @@
 }
 
 .stat-grid dt { font-size: 11px; color: var(--muted); }
-.stat-grid dd { margin: 4px 0 0; font-size: 20px; font-weight: 600; }
+.stat-grid dd { margin: 4px 0 0; font-size: 26px; font-weight: 600; }
 
 .escalation {
   margin: 0;

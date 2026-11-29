@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { dataSource } from '../api/source'
 import type { Alert, AreaSnapshot, AreaSummary, Camera, TrackedObject } from '../api/types'
-import { alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
+import { alertBasis, alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
 import FloorPlan from './FloorPlan'
 
 // 미확인 위험이 이 시간 넘게 남아 있으면 안전관리자에게 상위 알림 (백엔드 구현 예정)
@@ -103,6 +103,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
           <div>
             <h2 id="danger-title">{title}</h2>
             <span className="muted">{KIND_TEXT[alert.kind]}</span>
+            {snapshot && alertBasis(alert, snapshot.objects) && <span className="basis-tag">{alertBasis(alert, snapshot.objects)}</span>}
           </div>
           <dl className="stat-grid">
             <div><dt>거리</dt><dd className="mono danger-text">{alert.distanceM !== undefined ? `${alert.distanceM.toFixed(2)} m` : '—'}</dd></div>
