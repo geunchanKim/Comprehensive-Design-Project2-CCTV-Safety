@@ -14,6 +14,7 @@ YOLO·torch 없이 돌 수 있는 부분만 검사한다.
   - 녹화 여러 개 재생(replay_all): 녹화 폴더를 순서대로 찾는지
   - clock: 시스템 시계가 뒤로 가도 엣지 시각은 뒤로 가지 않는지
   - 오래된 짝 버리기: max_age_ms 를 넘긴 짝은 보내지 않고 stale 로 남기는지
+  - video_stream: 카메라별 MJPEG 영상, 서버로 보낸 번호와 같은 번호를 그리는지
   - heartbeat: 카메라마다 계약 필드를 순서대로 보내는지, 첫 프레임 전 last_recv_ms 가 null 인지
 
 실행 (레포 루트에서): python -m pytest ai/tests -q
@@ -937,6 +938,134 @@ def test_sender_attaches_ppe_with_frame_ts(tmp_path):
     assert cam1["detections"][0]["vest"]["observed_at_ms"] == cam1["ts"] == now - 5   # frame.ts 와 같은 시계
     assert "vest" not in cam2["detections"][0]                                         # 판별기 없는 카메라
     assert meta["ppe_ms"] == {"cam1": 4.0}
+
+
+def test_draw_tracks_scales_boxes_and_keeps_original():
+    from video_stream import draw_tracks
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    out = draw_tracks(image, [{"cls": "person", "track_id": 3, "bbox": [400.0, 200.0, 800.0, 1000.0]}], width=960)
+    assert out.shape == (540, 960, 3)
+    assert tuple(out[300, 200]) == (0, 200, 0)      # 왼쪽 변: 원본 x=400 → 절반 크기에서 200
+    assert tuple(out[300, 300]) == (0, 0, 0)        # 박스 안은 그대로
+    assert not image.any()                          # 원본에는 그리지 않음
+
+
+def test_video_stream_sends_latest_frame_per_camera():
+    from http.client import HTTPConnection
+    from video_stream import VideoStream
+
+    def read_part(response):
+        headers = {}
+        while (line := response.readline().strip()):
+            key, value = line.decode().split(": ")
+            headers[key] = value
+        jpeg = response.read(int(headers["Content-Length"]))
+        assert response.readline() == b"\r\n"
+        assert response.readline() == b"--frame\r\n"      # 다음 프레임을 기다리지 않고 경계가 바로 온다
+        return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+
+    video = VideoStream(("cam1", "cam2"), port=0)
+    conn = HTTPConnection("127.0.0.1", video.port, timeout=5)
+    try:
+        assert video.url("cam1") == f"http://127.0.0.1:{video.port}/cam1.mjpg"
+        video.publish("cam1", np.full((90, 160, 3), 50, np.uint8), [])
+        video.publish("cam1", np.full((90, 160, 3), 200, np.uint8), [])   # 보기 전에 바뀌면 최신 것만
+        video.publish("cam2", np.full((90, 160, 3), 100, np.uint8), [])
+        conn.request("GET", "/cam1.mjpg")
+        response = conn.getresponse()
+        assert response.status == 200
+        assert response.getheader("Content-Type") == "multipart/x-mixed-replace; boundary=frame"
+        assert response.readline() == b"--frame\r\n"
+        assert abs(int(read_part(response)[40, 80, 0]) - 200) <= 3        # cam2 프레임이 섞이지 않음
+        video.publish("cam1", np.full((90, 160, 3), 120, np.uint8), [])
+        assert abs(int(read_part(response)[40, 80, 0]) - 120) <= 3
+
+        other = HTTPConnection("127.0.0.1", video.port, timeout=5)
+        other.request("GET", "/cam3.mjpg")
+        assert other.getresponse().status == 404
+        other.close()
+
+        video.close()
+        assert response.read() == b""               # 재생이 끝나면 보던 화면의 연결도 끝난다
+    finally:
+        conn.close()
+
+
+def test_video_stream_stops_when_port_is_used():
+    from video_stream import VideoStream
+    video = VideoStream(("cam1",), port=0)
+    try:
+        with pytest.raises(SystemExit):
+            VideoStream(("cam1",), port=video.port)
+    finally:
+        video.close()
+
+
+def test_sender_publishes_same_detections_as_server(tmp_path):
+    from types import SimpleNamespace
+    from realtime import Sender
+
+    class FakeClient:
+        last_failure = None
+        out_dir = tmp_path
+
+        def __init__(self):
+            self.sent = []
+
+        def send(self, message, path=None, meta=None, age_ms=None):
+            self.sent.append(message)
+            self.on_done(meta, 201, 1.0, 0.0)
+
+        def close(self, wait=0):
+            pass
+
+        def summary(self):
+            return ""
+
+    class FakeVideo:
+        def __init__(self):
+            self.shown = {}
+
+        def publish(self, camera, image, detections):
+            self.shown[camera] = (image, detections)
+
+    det = {"cls": "person", "conf": 0.9, "bbox": [10.0, 10.0, 100.0, 200.0], "foot": [50.0, 200.0], "foot_src": "box"}
+    detect = lambda image: [{**det, "track_id": 3}, {**det, "track_id": None}]   # 번호 없는 탐지는 서버로 안 감
+    client, video = FakeClient(), FakeVideo()
+    recorder = SimpleNamespace(corrected_ms=lambda f: f.recv_ms, tol_ms=50)
+    sender = Sender("classroom-1014-s1-t1", {"cam1": detect, "cam2": detect}, client, recorder, video=video)
+    now = int(time.time() * 1000)
+    f1, f2 = (SimpleNamespace(camera=cam, image=np.zeros((1080, 1920, 3), np.uint8), recv_ms=now, pts_ms=0.0)
+              for cam in ("cam1", "cam2"))
+    sender.offer(1, f1, f2, 0)
+    for _ in range(100):
+        if client.sent:
+            break
+        time.sleep(0.02)
+    sender.close()
+
+    for f, sent in zip((f1, f2), client.sent[0]["frames"]):
+        image, shown = video.shown[f.camera]
+        assert image is f.image
+        assert shown == sent["detections"]
+        assert [d["track_id"] for d in shown] == [3]
+
+
+def test_demo_replay_loads_zones_for_same_map(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    from demo_replay import load_zones, map_frame
+    frame = map_frame("classroom")
+    assert load_zones(None, frame) == {"coordinate_frame_id": "classroom-1125-xy", "zones": []}
+    zone = load_zones("tools/demo_zones/classroom-s20-t2.json", frame)["zones"][0]
+    assert zone["vertices"] == [[2.5, -0.3], [3.5, -0.3], [3.5, 0.5], [2.5, 0.5]]
+    with pytest.raises(SystemExit):                 # DIY실 구역을 복도 지도에 넣지 않게
+        load_zones("tools/demo_zones/classroom-s20-t2.json", map_frame("corridor"))
+    with pytest.raises(SystemExit):
+        load_zones(str(tmp_path / "none.json"), frame)
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"coordinate_frame_id": frame, "zones": []}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        load_zones(str(empty), frame)
 
 
 def test_demo_replay_picks_scene_calibration():
