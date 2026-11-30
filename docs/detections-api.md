@@ -195,7 +195,8 @@ See [configuration, alert lifecycle and position source](specs/live-alert-contin
 ## Chair position provenance
 
 C/f-cd retains missing chairs for CHAIR_HOLD_MS (default 3000ms, range 0..10000; 0 disables) before risk calculation. Held positions have `position_source=held`, `position_observed_at_ms` and empty camera_tracks/observations. See [live alert continuity](specs/live-alert-continuity.md) for lifetime, CSV behavior and replay checks.
-# 충돌 판정 대상 설정 (12/2 시연 준비)
+
+## 충돌 판정 대상 설정
 
 `COLLISION_PERSON_PERSON`과 `COLLISION_PERSON_OBJECT`는 각각 사람–사람,
 사람–물체 판정을 제어한다. 두 기본값은 `true`이며 기존 동작을 유지한다.
@@ -209,3 +210,12 @@ snapshot의 `collision_evaluated=false`다. 구역·보호구 판정은 독립�
 `/health`의 `live_settings`와 탐지 결과의 `settings`에 두 설정을 노출한다.
 환경변수 변경은 재시작 후 적용하며 새 세션으로 재생한다. 기존 조건의 저장된
 설정과 다르면 기존 설정 일관성 검사에서 충돌할 수 있다.
+
+두 설정 키가 추가되기 전에 처리한 세션은 저장된 `session_settings`에
+`collision_person_person`과 `collision_person_object`가 없을 수 있다.
+이 경우 같은 조건으로 `/detections`를 이어 보내거나
+`POST /sessions/{session_id}/recompute?profile=...&algorithm=...`로
+이미 설정이 저장된 조건을 재계산하면 HTTP 409를 반환한다.
+누락된 키를 자동으로 `true`로 보정하지 않는다. 대상 조건의 설정이 아직
+저장되지 않았다면 이 설정 충돌은 발생하지 않으며, 다른 검증을 통과하면
+재계산할 수 있다. 시연은 새 세션을 사용하고 이전 조건을 덮어쓰지 않는다.
