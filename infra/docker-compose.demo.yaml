@@ -37,7 +37,8 @@ services:
       MAX_SYNC_DELTA_MS: "50"
       MAX_EPIPOLAR_ERROR_PX: "50"
       ANKLE_FOOT_Z_MIN: "-0.1"
-      ANKLE_FOOT_Z_MAX: "0.15"
+      # December demo trial only; keep production/Python defaults at 0.15 m.
+      ANKLE_FOOT_Z_MAX: "0.22"
       BOX_FOOT_Z_MIN: "-0.35"
       BOX_FOOT_Z_MAX: "0.2"
       MAX_GROUND_DISTANCE_M: "1.5"
