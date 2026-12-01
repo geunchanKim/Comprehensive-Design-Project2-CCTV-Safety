@@ -13,6 +13,7 @@
   인증이 없으니 다른 노트북에서 볼 때만 믿을 수 있는 네트워크에서 --video-host 를 준다
 """
 
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -115,6 +116,7 @@ class VideoStream:
                 pass
 
         class Server(ThreadingHTTPServer):
+            allow_reuse_address = os.name != "nt"          # Windows 에서는 켜 두면 쓰고 있는 포트도 또 열린다
             daemon_threads = True
             block_on_close = False
 
