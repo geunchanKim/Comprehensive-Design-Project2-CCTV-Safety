@@ -358,3 +358,27 @@ def test_send_timeout_does_not_include_waiting_for_new_frame(monkeypatch):
             await asyncio.gather(task, return_exceptions=True)
         assert channel.viewers == 0
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("other_error", [False, True])
+def test_grouped_send_timeout_preserves_unrelated_errors(monkeypatch, other_error):
+    async def grouped_failure(self, scope, receive, send):
+        errors = [TimeoutError()]
+        if other_error:
+            errors.append(ValueError("unexpected failure"))
+        raise ExceptionGroup("send failures", errors)
+
+    monkeypatch.setattr(relay.StreamingResponse, "__call__", grouped_failure)
+
+    async def run():
+        channel = relay.Channel()
+        stream = relay.ExpiringStream(channel)
+        if other_error:
+            with pytest.raises(ExceptionGroup) as caught:
+                await stream({}, None, None)
+            assert len(caught.value.exceptions) == 1
+            assert isinstance(caught.value.exceptions[0], ValueError)
+        else:
+            await stream({}, None, None)
+        assert channel.viewers == 0
+    asyncio.run(run())

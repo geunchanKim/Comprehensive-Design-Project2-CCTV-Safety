@@ -106,8 +106,11 @@ class ExpiringStream(StreamingResponse):
         try:
             await asyncio.wait((stream, expiry), return_when=asyncio.FIRST_COMPLETED)
             if stream.done():
-                with suppress(TimeoutError):
+                try:
                     await stream
+                except* TimeoutError:
+                    # Python 3.11/AnyIO may wrap send failures in ExceptionGroup.
+                    pass
             else:
                 stream.cancel()
                 with suppress(asyncio.CancelledError):
