@@ -40,6 +40,7 @@
       status     서버 상태 코드(201 등), dry-run, network-error, dropped(큐가 꽉 차 버림),
                  stale(카메라 수신부터 --max-age-ms 가 지나 보내지 않고 버림)
   - --ppe: 사람마다 안전모·조끼 판별 결과(helmet·vest)를 붙인다. 규칙은 ppe_judge.py
+  - --video-port 8081: 박스와 번호를 그린 카메라별 영상을 관제 화면에 내보낸다. 주소와 주의점은 video_stream.py
   - 같은 session_id 기록 폴더가 이미 있으면 시작하지 않는다 (기록이 섞이지 않게. 이름 버전을 올리거나 폴더를 지우기)
 
 실행 (ai/ 폴더에서)
@@ -74,6 +75,7 @@ from bundle import MAX_SYNC_DELTA_MS, build_bundle, build_frame, check_session_i
     explain_failure
 from camera_source import CameraSource
 from ppe_judge import add_ppe_args
+from video_stream import VideoStream, add_video_args
 
 AI_DIR = Path(__file__).resolve().parent.parent           # ai/
 OUT_ROOT = AI_DIR / "runs" / "real"
@@ -175,10 +177,12 @@ class Recorder:
 class Sender:
     """짝지은 프레임을 탐지해서 서버로 보낸다. 별도 스레드에서 가장 최근 짝 하나만 처리한다"""
 
-    def __init__(self, session_id: str, detectors: dict, client, recorder: Recorder, ppe: dict | None = None):
+    def __init__(self, session_id: str, detectors: dict, client, recorder: Recorder, ppe: dict | None = None,
+                 video: VideoStream | None = None):
         self.session_id = session_id
         self.detectors = detectors
         self.ppe = ppe or {}                        # 카메라별 보호구 판별기 (--ppe 일 때만)
+        self.video = video                          # 관제 화면 영상 (--video-port 일 때만)
         self.client = client
         self.recorder = recorder
         self.stats = {"sent": 0, "skipped": 0, "removed": 0, "empty": 0, "errors": 0}
@@ -257,6 +261,9 @@ class Sender:
                     self.stats["removed"] += removed
                     frames.append(build_frame(f.camera, n, ts, (w, h), dets,
                                               pts_ms=f.pts_ms, recv_ms=f.recv_ms))
+                if self.video:                         # 서버로 보내는 탐지 그대로. 두 카메라를 같은 짝으로 바꾼다
+                    for f, fr in zip((f1, f2), frames):
+                        self.video.publish(f.camera, f.image, fr["detections"])
             except Exception as e:                     # 모델 오류는 이 짝만 건너뜀
                 self.stats["errors"] += 1
                 print(f"  [탐지 오류] 짝 {n}: {e}")
@@ -301,7 +308,7 @@ def preview(f1, f2, width=640):
     return cv2.hconcat([a, b])
 
 
-def make_sender(args, recorder):
+def make_sender(args, recorder, video=None):
     """--send 준비: session_id 확인 → 서버 확인 → 탐지기 2개(카메라별 추적) 준비"""
     from detector import Detector, parse_class_conf, parse_classes   # torch는 전송할 때만 불러옴
     from ppe_judge import make_judges
@@ -325,7 +332,7 @@ def make_sender(args, recorder):
     mode = "dry-run (파일로만 저장)" if args.dry_run else args.server
     ppe = f"켬 ({args.ppe_interval_ms:.0f}ms마다, 최대 {args.ppe_max_people}명)" if judges else "끔"
     print(f"전송: session {args.session} | {mode} | 클래스 {args.classes} | 발 위치 {args.foot} | 보호구 {ppe}")
-    return Sender(args.session, detectors, client, recorder, ppe=judges)
+    return Sender(args.session, detectors, client, recorder, ppe=judges, video=video)
 
 
 def main():
@@ -358,8 +365,11 @@ def main():
     send.add_argument("--no-heartbeat", action="store_true",
                       help="heartbeat 를 보내지 않음 (서버에 /edge/heartbeat 가 아직 없을 때)")
     add_ppe_args(parser)
+    add_video_args(parser)
     args = parser.parse_args()
 
+    if args.video_port and not args.send:
+        raise SystemExit("--video-port 는 탐지 결과를 그리므로 --send 와 함께 써야 해요 (서버 없이 보려면 --send --dry-run)")
     if args.send:
         if not args.session:
             raise SystemExit("--send 에는 --session 이 필요해요 (해민이 캘리브레이션을 등록한 이름)")
@@ -377,8 +387,12 @@ def main():
             raise SystemExit(f"이미 녹화가 있어요: {out_dir}\n  덮어쓰지 않으려고 멈춰요. 회차 번호를 올리세요 (예: t2)")
     else:           # 안 주면 session_id(없으면 rec) + 시각
         out_dir = Path(args.out).expanduser() / f"{args.session or 'rec'}-{datetime.now():%Y%m%d-%H%M%S}"
+    # 화면을 미리 열어 둘 수 있게 모델보다 먼저 연다. 포트가 사용 중이면 녹화·전송 기록을 만들기 전에 멈춘다
+    video = VideoStream(CAMERAS, args.video_host, args.video_port) if args.video_port else None
+    if video:
+        print("영상: " + " | ".join(video.url(cam) for cam in CAMERAS), flush=True)
     rec = Recorder(out_dir, args.tol_ms, args.cam2_offset_ms, args.jpeg_quality, save=not args.no_save)
-    sender = make_sender(args, rec) if args.send else None   # 모델을 먼저 불러온 뒤 카메라를 연다
+    sender = make_sender(args, rec, video) if args.send else None   # 모델을 먼저 불러온 뒤 카메라를 연다
     if sender:
         rec.on_pair = sender.offer
 
@@ -435,6 +449,8 @@ def main():
             sender.close()                     # 탐지 멈춤 → 전송 큐 비우기 → 시간 기록 닫기
         if heartbeat:
             heartbeat.stop()                   # 전송이 다 끝난 뒤 멈춤 (마지막 요청까지 기다림)
+        if video:
+            video.close()
         if args.show:
             cv2.destroyAllWindows()
 

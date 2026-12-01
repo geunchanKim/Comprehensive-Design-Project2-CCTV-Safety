@@ -78,6 +78,7 @@ ai/
 │   ├── detector.py            YOLO11n(COCO) 탐지 + 카메라별 ByteTrack 추적
 │   ├── feet.py                발 위치: YOLO11n-pose 두 발목 중점 (신뢰도 낮으면 박스 하단)
 │   ├── ppe_judge.py           사람마다 안전모·조끼 판별 → 탐지에 helmet·vest (--ppe)
+│   ├── video_stream.py        관제 화면용 카메라 영상 (박스·번호, 카메라별 MJPEG, --video-port)
 │   ├── bundle.py              서버로 보낼 탐지 묶음 만들기
 │   ├── camera_source.py       RTSP·웹캠·영상 입력
 │   ├── unity_reader.py        Unity·녹화 폴더 읽기 → 탐지 → 서버 전송
@@ -109,7 +110,8 @@ ai/
 ├── scripts/, train.py, configs/   자체 학습 데이터·모델 (최종 실험은 COCO 원본 사용)
 ├── tests/                   단위 테스트
 ├── tools/                   테스트 보조 도구
-│   └── demo_replay.py         시연 영상용: 11/25 녹화 한 장면을 새 세션으로 데모 서버에 재생 (보호구 v2)
+│   ├── demo_replay.py         시연 영상용: 11/25 녹화 한 장면을 새 세션으로 데모 서버에 재생 (보호구 v2, 카메라 영상 출력)
+│   └── demo_zones/            시연용 위험구역 (demo_replay.py --zones)
 ├── datasets/                (git 제외) 자체 학습 데이터
 └── runs/                    (git 제외) 녹화·탐지·실험 결과
 ```
