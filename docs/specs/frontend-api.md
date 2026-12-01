@@ -68,7 +68,7 @@ snapshot과 같은 운영 조건의 카메라 정보를 반환한다. `area_id`�
   "fov_deg": 70,
   "online": true,
   "last_frame_at_ms": 1793577600080,
-  "stream_url": "http://192.168.0.10:8081/cam1.mjpg"
+  "stream_url": "/video/cam1.mjpg"
 }
 ```
 
@@ -76,9 +76,14 @@ snapshot과 같은 운영 조건의 카메라 정보를 반환한다. `area_id`�
 - `online`은 객체 검출 여부가 아니라 카메라 프레임 수신 상태다.
 - `online: null`은 상태 미확인을 의미한다.
 - 카메라가 끊기면 해당 구역을 `offline`으로 표시할 수 있어야 한다.
-- `stream_url`(제안)은 카메라 실시간 영상(MJPEG) 주소다. 화면은 `<img>`로 띄운다.
-  영상을 내보내는 엣지가 heartbeat로 알려주고 서버가 그대로 전달하는 방식을 제안한다.
-  없으면 `null`이며, 그동안 프론트는 `VITE_CAMERA_STREAMS` 설정으로 대신한다.
+- `stream_url`(선택)은 카메라 실시간 영상(MJPEG) 주소다. 화면은 `<img>`로 띄운다.
+  없으면 `null`이며, 프론트는 `VITE_CAMERA_STREAMS` 설정으로 대신한다.
+- 영상은 별도 중계 서버(`video-relay/`)의 `GET /video/{camera_id}.mjpg`로 받는다.
+  프론트 nginx가 `/video/`를 중계 서버로 프록시하고 보기용 토큰을 붙이는 방식을 제안한다.
+  이렇게 하면 토큰이 브라우저에 노출되지 않고, 관제 화면과 같은 주소라 HTTPS에서도 막히지 않는다.
+  이 경우 설정은 `VITE_CAMERA_STREAMS=cam1=/video/cam1.mjpg,cam2=/video/cam2.mjpg`다.
+- 중계 서버는 3초 동안 새 사진이 없으면 영상을 만료한다. MJPEG 연결이 끊기지 않으면 화면에는
+  마지막 장면이 멈춘 채 남으므로, `GET /video/status`로 만료를 확인해 "영상 끊김"을 표시할 예정이다.
 
 ## 3. 전체 활성 경고
 
