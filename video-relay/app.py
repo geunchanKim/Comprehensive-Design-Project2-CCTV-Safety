@@ -64,7 +64,8 @@ class ExpiringStream(StreamingResponse):
         self.channel = channel
         self.expired = channel.expired
         super().__init__(self.frames(), media_type="multipart/x-mixed-replace; boundary=frame",
-                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
+                                  "Connection": "close"})
 
     async def frames(self):
         seq = -1
