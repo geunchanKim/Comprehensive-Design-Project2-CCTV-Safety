@@ -17,6 +17,8 @@ export default function SettingsPage() {
   const [mapping, setMapping] = useState<FloorMapping | null>(null)
   const [mappingError, setMappingError] = useState<string | null>(null)
   const [cameraId, setCameraId] = useState<CameraId>('cam1')
+  // 사진은 저장소에 없으므로 빠져 있을 수 있다. 없으면 넣을 곳을 안내한다
+  const [missingImages, setMissingImages] = useState<Partial<Record<CameraId, boolean>>>({})
   const [draft, setDraft] = useState<Point[]>([])
   const [name, setName] = useState('')
   const [distance, setDistance] = useState('0.5')
@@ -210,7 +212,9 @@ export default function SettingsPage() {
               <svg ref={svgRef} viewBox={`0 0 ${mapping.image_size[0]} ${mapping.image_size[1]}`} onClick={onClick}
                 onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
                 role="img" aria-label={`${cameraId.toUpperCase()} 사진. 바닥을 클릭해 구역 점을 찍습니다`}>
-                <image href={`${DATA_DIR}/${mapping.cameras[cameraId].image}`} width={mapping.image_size[0]} height={mapping.image_size[1]} />
+                <image href={`${DATA_DIR}/${mapping.cameras[cameraId].image}`} width={mapping.image_size[0]} height={mapping.image_size[1]}
+                  onError={() => setMissingImages((m) => ({ ...m, [cameraId]: true }))}
+                  onLoad={() => setMissingImages((m) => ({ ...m, [cameraId]: false }))} />
                 {savedZones.filter((z) => z.zone_id !== editingId).map((z) => {
                   const pts = toImage(mapping, cameraId, z.vertices)
                   if (!pts) return null
@@ -241,6 +245,12 @@ export default function SettingsPage() {
               <div className="placeholder-box">{mappingError ? '사진을 표시할 수 없습니다' : '사진 불러오는 중…'}</div>
             )}
           </div>
+          {mapping && missingImages[cameraId] && (
+            <p className="zone-message zone-message--error" role="alert">
+              {cameraId.toUpperCase()} 사진이 없습니다. 사진은 저장소에 올리지 않으므로 받은 <code>{mapping.cameras[cameraId].image}</code>를
+              <code> frontend/public/zone-select/</code>에 넣어 주세요.
+            </p>
+          )}
           {draftHidden && <p className="zone-message zone-message--info">찍은 구역이 {cameraId.toUpperCase()}에서는 보이지 않는 위치입니다.</p>}
         </section>
 
