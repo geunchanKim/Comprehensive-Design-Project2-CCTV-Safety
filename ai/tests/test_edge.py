@@ -1093,3 +1093,16 @@ def test_demo_replay_skips_prepared_session(monkeypatch, tmp_path):
     monkeypatch.setattr(demo_replay, "AI", tmp_path)
     monkeypatch.setattr(demo_replay.requests, "get", fake_get)
     assert demo_replay.next_session("http://server", "classroom-1125", "s25/t3") == "classroom-1125-s25-t3-v3"
+
+
+@pytest.mark.parametrize("flags", [["--skip-prepare"], ["--skip-prepare", "--prepare-only", "--session", "demo-session"]])
+def test_demo_replay_rejects_unprepared_skip_before_network(monkeypatch, flags):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import demo_replay
+    monkeypatch.setattr(sys, "argv", ["demo_replay.py", "s25/t3", *flags])
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid flags must fail before network or playback")
+    monkeypatch.setattr(demo_replay.requests, "get", unexpected)
+    with pytest.raises(SystemExit) as exc:
+        demo_replay.main()
+    assert exc.value.code == 2

@@ -1,5 +1,6 @@
 import type { DataSource } from '../source'
 import type { Alert, AreaConfig } from '../types'
+import { withStreamUrl } from '../../lib/cameraStreams'
 import { ALERTS, AREA_CONFIGS, AREAS, CAMERAS, CLASSES, OBJECTS } from './data'
 
 // 불러온 시각 기준으로 경고 시작 시각을 고정해 두면 지속 시간이 실제처럼 늘어난다
@@ -51,7 +52,7 @@ export const mockSource: DataSource = {
     ),
 
   listCameras: (areaId, signal) =>
-    delay((CAMERAS[areaId] ?? []).map((c) => ({ ...c, lastFrameAtMs: c.online ? Date.now() - 30 : null })), signal),
+    delay((CAMERAS[areaId] ?? []).map((c) => withStreamUrl({ ...c, lastFrameAtMs: c.online ? Date.now() - 30 : null })), signal),
 
   listActiveAlerts: (signal) => delay(alerts, signal),
 

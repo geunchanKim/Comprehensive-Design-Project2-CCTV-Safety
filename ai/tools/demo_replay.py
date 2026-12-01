@@ -122,9 +122,12 @@ def main():
     p.add_argument("--video-port", type=int, default=8081, help="카메라 영상 포트 (0 = 끄기)")
     p.add_argument("--video-host", default="127.0.0.1", help="영상을 열 주소. 다른 노트북에서 보려면 이 노트북 IP (인증 없음)")
     p.add_argument("--ppe-weights", default=PPE_V2)
-    p.add_argument("--prepare-only", action="store_true", help="세션 등록만 하고 재생하지 않음")
-    p.add_argument("--skip-prepare", action="store_true", help="이미 등록한 세션으로 재생만")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--prepare-only", action="store_true", help="세션 등록만 하고 재생하지 않음")
+    mode.add_argument("--skip-prepare", action="store_true", help="이미 등록한 세션으로 재생만 (--session 필수)")
     a = p.parse_args()
+    if a.skip_prepare and not a.session:
+        p.error("--skip-prepare requires --session for an already prepared session")
 
     folder, prefix, _, bounds = PLACES[a.place]
     rec = AI / folder / a.scene

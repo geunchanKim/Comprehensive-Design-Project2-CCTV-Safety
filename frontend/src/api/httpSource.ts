@@ -1,5 +1,6 @@
 import { getJson, postJson } from './client'
 import type { DataSource } from './source'
+import { withStreamUrl } from '../lib/cameraStreams'
 import type { Alert, AreaConfig, AreaSnapshot, AreaSummary, Camera, ClassInfo, PositionSource, PpeState, TrackedObject, Vec2 } from './types'
 
 // 서버에 구역 목록 API가 생기기 전까지는 구역 하나로 운영한다.
@@ -26,6 +27,8 @@ interface ApiCamera {
   last_frame?: { server_observed_at_ms: number } | null
   last_frame_at_ms?: number | null
   lastFrameAtMs?: number | null
+  // 실시간 영상(MJPEG) 주소. 서버가 아직 주지 않으면 VITE_CAMERA_STREAMS로 대신한다
+  stream_url?: string | null
 }
 
 interface ApiSnapshot {
@@ -145,6 +148,7 @@ const mapCamera = (camera: ApiCamera): Camera => ({
   fovDeg: camera.horizontal_fov_deg ?? value(camera.fov_deg, camera.fovDeg, 0),
   online: camera.online ?? null,
   lastFrameAtMs: camera.last_frame?.server_observed_at_ms ?? value(camera.last_frame_at_ms, camera.lastFrameAtMs, null),
+  ...(camera.stream_url ? { streamUrl: camera.stream_url } : {}),
 })
 
 const mapZone = (zone: ApiZone) => ({
@@ -296,7 +300,7 @@ const httpSource: DataSource = {
 
   async listCameras(areaId, signal) {
     const response = await getJson<ApiCamera[] | ApiCamerasResponse>(pathWithQuery('/dashboard/cameras', areaId), signal)
-    return (Array.isArray(response) ? response : response.cameras).map(mapCamera)
+    return (Array.isArray(response) ? response : response.cameras).map(mapCamera).map(withStreamUrl)
   },
 
   async listActiveAlerts(signal) {

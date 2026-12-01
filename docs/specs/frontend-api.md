@@ -67,7 +67,8 @@ snapshot과 같은 운영 조건의 카메라 정보를 반환한다. `area_id`�
   "yaw_deg": 45,
   "fov_deg": 70,
   "online": true,
-  "last_frame_at_ms": 1793577600080
+  "last_frame_at_ms": 1793577600080,
+  "stream_url": "/video/cam1.mjpg"
 }
 ```
 
@@ -75,6 +76,14 @@ snapshot과 같은 운영 조건의 카메라 정보를 반환한다. `area_id`�
 - `online`은 객체 검출 여부가 아니라 카메라 프레임 수신 상태다.
 - `online: null`은 상태 미확인을 의미한다.
 - 카메라가 끊기면 해당 구역을 `offline`으로 표시할 수 있어야 한다.
+- `stream_url`(선택)은 카메라 실시간 영상(MJPEG) 주소다. 화면은 `<img>`로 띄운다.
+  없으면 `null`이며, 프론트는 `VITE_CAMERA_STREAMS` 설정으로 대신한다.
+- 영상은 별도 중계 서버(`video-relay/`)의 `GET /video/{camera_id}.mjpg`로 받는다.
+  프론트 nginx가 `/video/`를 중계 서버로 프록시하고 보기용 토큰을 붙이는 방식을 제안한다.
+  이렇게 하면 토큰이 브라우저에 노출되지 않고, 관제 화면과 같은 주소라 HTTPS에서도 막히지 않는다.
+  이 경우 설정은 `VITE_CAMERA_STREAMS=cam1=/video/cam1.mjpg,cam2=/video/cam2.mjpg`다.
+- 중계 서버는 3초 동안 새 사진이 없으면 영상을 만료한다. MJPEG 연결이 끊기지 않으면 화면에는
+  마지막 장면이 멈춘 채 남으므로, `GET /video/status`로 만료를 확인해 "영상 끊김"을 표시할 예정이다.
 
 ## 3. 전체 활성 경고
 
@@ -155,3 +164,15 @@ Response:
 `objects[].helmet`을 `vest`와 같은 형태로 추가한다. 두 항목은 사람 ID별로 연속 판별한 서버 상태다. `helmet_evaluated`·`vest_evaluated`가 true여도 일부 사람은 unknown일 수 있다. 개별 `status`가 unknown이거나 snapshot이 stale이면 미판단으로 표시한다. 입력·출력·만료·설정과 구현 범위는 [보호구 상태 계약](ppe-state.md)을 따른다.
 
 확정 미착용은 `/alerts`·snapshot `alerts[]`에 `kind=vest` 또는 `helmet`, `level=warning`, `object_ids=[사람 ID]`로 제공한다. 거리·구역은 null이다. warning이므로 danger 팝업 대상은 아니며 경고 목록에서 구분한다. unknown·만료·객체 소실 시 현재 warning을 종료하지만 안전 판정으로 해석하지 않는다. 동일 미착용의 확인은 유지하고 재발은 새 ID를 발급한다. 두 종류의 경고를 각각 처리하며 사람별 안전모 상태 UI·실제 연동 검증은 별도 확인한다.
+
+## 충돌 판정 대상과 작업장 범위
+
+사람–사람/사람–물체 판정은 서버 환경변수 `COLLISION_PERSON_PERSON` /
+`COLLISION_PERSON_OBJECT`로 각각 제어할 수 있다. 기본값은 둘 다 true이며,
+사람–물체만 켜려면 전체 위험 분석을 켜고 사람–사람을 끈다. 상세는
+[탐지 API](../detections-api.md)를 따른다.
+
+`GET /dashboard/zones`는 위험구역 다각형 조회다. 여러 작업장 목록
+`GET /dashboard/areas`와 `area_id` 필터는 여전히 후속 범위이며 서로 대체하지 않는다.
+사용자 확인(2026-11-29)에 따라 이번 시연은 한 작업장 A로 진행한다.
+다중 작업장 목록과 필터는 이번 시연 범위에서 제외하고 후속으로 유지한다.
