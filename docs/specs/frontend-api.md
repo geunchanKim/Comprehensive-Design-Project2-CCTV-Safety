@@ -164,3 +164,15 @@ Response:
 `objects[].helmet`을 `vest`와 같은 형태로 추가한다. 두 항목은 사람 ID별로 연속 판별한 서버 상태다. `helmet_evaluated`·`vest_evaluated`가 true여도 일부 사람은 unknown일 수 있다. 개별 `status`가 unknown이거나 snapshot이 stale이면 미판단으로 표시한다. 입력·출력·만료·설정과 구현 범위는 [보호구 상태 계약](ppe-state.md)을 따른다.
 
 확정 미착용은 `/alerts`·snapshot `alerts[]`에 `kind=vest` 또는 `helmet`, `level=warning`, `object_ids=[사람 ID]`로 제공한다. 거리·구역은 null이다. warning이므로 danger 팝업 대상은 아니며 경고 목록에서 구분한다. unknown·만료·객체 소실 시 현재 warning을 종료하지만 안전 판정으로 해석하지 않는다. 동일 미착용의 확인은 유지하고 재발은 새 ID를 발급한다. 두 종류의 경고를 각각 처리하며 사람별 안전모 상태 UI·실제 연동 검증은 별도 확인한다.
+
+## 충돌 판정 대상과 작업장 범위
+
+사람–사람/사람–물체 판정은 서버 환경변수 `COLLISION_PERSON_PERSON` /
+`COLLISION_PERSON_OBJECT`로 각각 제어할 수 있다. 기본값은 둘 다 true이며,
+사람–물체만 켜려면 전체 위험 분석을 켜고 사람–사람을 끈다. 상세는
+[탐지 API](../detections-api.md)를 따른다.
+
+`GET /dashboard/zones`는 위험구역 다각형 조회다. 여러 작업장 목록
+`GET /dashboard/areas`와 `area_id` 필터는 여전히 후속 범위이며 서로 대체하지 않는다.
+사용자 확인(2026-11-29)에 따라 이번 시연은 한 작업장 A로 진행한다.
+다중 작업장 목록과 필터는 이번 시연 범위에서 제외하고 후속으로 유지한다.
