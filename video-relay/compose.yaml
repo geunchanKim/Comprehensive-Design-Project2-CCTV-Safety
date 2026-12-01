@@ -1,0 +1,13 @@
+services:
+  video-relay:
+    build: .
+    ports:
+      - "127.0.0.1:8082:8000"
+    environment:
+      VIDEO_UPLOAD_TOKEN: ${VIDEO_UPLOAD_TOKEN:?set VIDEO_UPLOAD_TOKEN privately}
+      VIDEO_VIEW_TOKEN: ${VIDEO_VIEW_TOKEN:?set VIDEO_VIEW_TOKEN privately}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
