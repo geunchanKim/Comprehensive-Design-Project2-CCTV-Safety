@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { dataSource } from '../api/source'
 import type { Alert, AreaSnapshot, AreaSummary, Camera, TrackedObject } from '../api/types'
+import { useStreamRetry } from '../hooks/useStreamRetry'
 import { enableAudio, useAlarm, type AlarmState } from '../lib/alarm'
 import { alertBasis, alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
 import FloorPlan from './FloorPlan'
@@ -84,7 +85,6 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
   // 구역으로 이동하면 팝업을 오른쪽 아래로 접는다. 확인 전까지는 사라지지 않는다
   const [docked, setDocked] = useState(false)
   const confirmRef = useRef<HTMLButtonElement>(null)
-  const [failedSrc, setFailedSrc] = useState<string>()
   const stage = stageOf(alert)
 
   useEffect(() => {
@@ -101,7 +101,8 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
     ? snapshot.objects.filter((o) => o.objectId === alert.object1Id || o.objectId === alert.object2Id)
     : []
   const live = pickLiveCamera(cameras, involved)
-  const showVideo = live?.streamUrl !== undefined && failedSrc !== live.streamUrl
+  const stream = useStreamRetry(live?.streamUrl)
+  const showVideo = live?.streamUrl !== undefined && !stream.failed
 
   // 조치 버튼 하나로 조치 기록과 확인을 같이 한다
   const confirm = async (action: string | null) => {
@@ -170,7 +171,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
                   ))}
                 </figcaption>
                 <div className="camera-feed__frame">
-                  <img src={live.streamUrl} alt={`${live.cameraId.toUpperCase()} 실시간 영상, ${title}`} onError={() => setFailedSrc(live.streamUrl)} />
+                  <img src={live.streamUrl} alt={`${live.cameraId.toUpperCase()} 실시간 영상, ${title}`} onError={stream.onError} />
                 </div>
               </>
             ) : snapshot ? (
