@@ -177,8 +177,11 @@ def build_snapshot(result: DetectionBundleOut, *, algorithm: str,
             zone_states=[ZoneState(zone_id=zone.zone_id) for zone in zones.zones
                          if zone.enabled and item.cls == "person"],
         ) for item in result.matches],
-        collision_evaluated=bool(result.settings.get("risk_analysis")
-                                 or result.settings.get("warning_hysteresis")),
+        collision_evaluated=bool((result.settings.get("risk_analysis")
+                                 or result.settings.get("warning_hysteresis"))
+                                 and (result.settings.get("collision_person_person", True)
+                                      or (result.settings.get("risk_analysis")
+                                          and result.settings.get("collision_person_object", True)))),
         risks=result.risks, zones=zones.zones,
     )
     snapshot.vest_evaluated = any(o.cls == "person" and o.vest.status != "unknown" for o in snapshot.objects)

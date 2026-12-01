@@ -20,12 +20,14 @@ try:
     from .database import SessionLocal, get_db
     from .models import Camera, DashboardState, EdgeHeartbeat
     from .heartbeat import connection_state
+    from .floor_mapping import FloorMapping, camera_floor_mapping
     from .schemas import CalibrationProfile, DetectionBundleOut
 except ImportError:
     from dashboard import ContractModel, DashboardMap, DashboardSnapshot, ZoneSet, build_snapshot
     from database import SessionLocal, get_db
     from models import Camera, DashboardState, EdgeHeartbeat
     from heartbeat import connection_state
+    from floor_mapping import FloorMapping, camera_floor_mapping
     from schemas import CalibrationProfile, DetectionBundleOut
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -98,6 +100,28 @@ def configure(body: DashboardConfiguration, key=Depends(condition), db: Session 
         db.rollback()
         raise HTTPException(409, "configuration already exists") from exc
     return Response(body.model_dump_json(), status_code=201, media_type="application/json", headers={"ETag": '"1"'})
+
+
+@router.get("/floor-mapping", response_model=FloorMapping)
+def get_floor_mapping(key=Depends(condition), db: Session = Depends(get_db)):
+    row = require_state(db, key)
+    cameras = list(db.scalars(select(Camera).where(
+        Camera.session_id == key[0], Camera.calibration_profile == key[1]).order_by(Camera.id)))
+    if not cameras:
+        raise HTTPException(404, "camera calibration is not configured for this session/profile")
+    sizes = {(camera.image_width, camera.image_height) for camera in cameras}
+    if len(sizes) != 1 or any(value <= 0 for size in sizes for value in size):
+        raise HTTPException(409, "floor mapping requires a common positive image_size for all cameras")
+    try:
+        mappings = {camera.id: camera_floor_mapping(camera) for camera in cameras}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    result = FloorMapping(
+        coordinate_frame_id=row.map_config["coordinate_frame_id"],
+        calibration=f"{key[0]} ({key[1]}, pinhole; lens distortion not corrected)",
+        image_size=next(iter(sizes)), map_bounds=row.map_config["bounds"], cameras=mappings)
+    return Response(result.model_dump_json(), media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
 
 
 @router.get("/zones", response_model=ZoneSet)
