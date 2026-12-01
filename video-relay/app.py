@@ -15,6 +15,7 @@ from PIL import Image, UnidentifiedImageError
 MAX_BYTES = 500_000  # 500 KB, decimal
 TTL_SECONDS = 3.0
 MAX_VIEWERS = 4
+SEND_TIMEOUT_SECONDS = 5.0
 CAMERAS = ("cam1", "cam2")
 
 
@@ -61,7 +62,7 @@ class Channel:
 
 
 class ExpiringStream(StreamingResponse):
-    """Stop even a backpressured send when its camera expires."""
+    """Release stalled viewers on send timeout, independently of camera expiry."""
     def __init__(self, channel):
         self.channel = channel
         self.expired = channel.expired
@@ -93,7 +94,8 @@ class ExpiringStream(StreamingResponse):
 
         async def tracked_send(message):
             nonlocal completed, started
-            await send(message)
+            async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
+                await send(message)
             if message["type"] == "http.response.start":
                 started = True
             if message["type"] == "http.response.body" and not message.get("more_body", False):
@@ -104,7 +106,8 @@ class ExpiringStream(StreamingResponse):
         try:
             await asyncio.wait((stream, expiry), return_when=asyncio.FIRST_COMPLETED)
             if stream.done():
-                await stream
+                with suppress(TimeoutError):
+                    await stream
             else:
                 stream.cancel()
                 with suppress(asyncio.CancelledError):

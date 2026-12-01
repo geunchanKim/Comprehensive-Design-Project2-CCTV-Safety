@@ -248,3 +248,113 @@ def test_real_http_viewer_limit_is_per_camera_and_disconnect_releases_slot(token
         with client.stream("GET", "/video/cam1.mjpg", headers=tokens[1]) as response:
             assert response.status_code == 200
         assert client.get("/video/cam2.mjpg", headers=tokens[1]).status_code == 503
+
+
+def test_stalled_viewers_release_slots_while_uploads_and_healthy_viewer_continue(tokens):
+    async def run():
+        app = relay.create_app()
+        tasks = []
+        scope = {"type": "http", "asgi": {"spec_version": "2.0"}, "http_version": "1.1",
+                 "method": "GET", "scheme": "http", "path": "/video/cam1.mjpg",
+                 "raw_path": b"/video/cam1.mjpg", "query_string": b"",
+                 "headers": [(b"authorization", tokens[1]["Authorization"].encode())],
+                 "server": ("test", 80), "client": ("test", 1234), "root_path": ""}
+
+        async def receive():
+            await asyncio.Future()
+
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            data = jpeg()
+
+            async def upload():
+                while True:
+                    response = await client.put("/video/cam1", headers=tokens[0], content=data)
+                    assert response.status_code == 204
+                    await asyncio.sleep(0.05)
+
+            assert (await client.put("/video/cam1", headers=tokens[0], content=data)).status_code == 204
+            channel = app.state.channels["cam1"]
+            healthy_frames = []
+
+            async def healthy_send(message):
+                if message["type"] == "http.response.body" and data in message.get("body", b""):
+                    healthy_frames.append(time.monotonic())
+
+            blocked = [asyncio.Event() for _ in range(3)]
+
+            def stalled_send(event):
+                async def send(message):
+                    if message["type"] == "http.response.body" and message.get("more_body"):
+                        event.set()
+                        await asyncio.Future()
+                return send
+
+            try:
+                publisher = asyncio.create_task(upload())
+                tasks.append(publisher)
+                stalled = [asyncio.create_task(app(scope, receive, stalled_send(event))) for event in blocked]
+                tasks.extend(stalled)
+                healthy = asyncio.create_task(app(scope, receive, healthy_send))
+                tasks.append(healthy)
+                await asyncio.wait_for(asyncio.gather(*(event.wait() for event in blocked)), 1)
+                assert channel.viewers == 4
+                response = await client.get("/video/cam1.mjpg", headers=tokens[1])
+                assert response.status_code == 503 and response.json()["detail"] == "viewer_limit_reached"
+                # Pass camera TTL while continuing valid HTTP uploads: expiry cannot free these slots.
+                await asyncio.sleep(3.2)
+                assert not channel.expired.is_set() and channel.viewers == 4
+                frames_before_timeout = len(healthy_frames)
+                await asyncio.wait_for(asyncio.gather(*stalled), 4)
+                assert channel.viewers == 1 and not channel.expired.is_set()
+                assert not healthy.done() and not publisher.done()
+                assert len(healthy_frames) > frames_before_timeout
+                # Exercise the route again: the released slot must admit a new viewer with HTTP 200.
+                admitted = asyncio.Event()
+
+                async def replacement_send(message):
+                    if message["type"] == "http.response.start":
+                        assert message["status"] == 200
+                        admitted.set()
+                    await healthy_send(message)
+
+                tasks.append(asyncio.create_task(app(scope, receive, replacement_send)))
+                await asyncio.wait_for(admitted.wait(), 1)
+                assert channel.viewers == 2
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            assert channel.viewers == 0
+    asyncio.run(run())
+
+
+def test_send_timeout_does_not_include_waiting_for_new_frame(monkeypatch):
+    monkeypatch.setattr(relay, "SEND_TIMEOUT_SECONDS", 0.05)
+
+    async def run():
+        channel = relay.Channel()
+        data = jpeg()
+        await channel.publish(data)
+        frames = []
+
+        async def send(message):
+            if data in message.get("body", b""):
+                frames.append(message)
+
+        async def receive():
+            await asyncio.Future()
+
+        stream = relay.ExpiringStream(channel)
+        task = asyncio.create_task(stream({"type": "http", "asgi": {"spec_version": "2.0"}}, receive, send))
+        try:
+            await asyncio.sleep(0.15)
+            assert not task.done() and channel.viewers == 1 and len(frames) == 1
+            await channel.publish(data)
+            await asyncio.sleep(0.15)
+            assert not task.done() and len(frames) == 2
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert channel.viewers == 0
+    asyncio.run(run())
