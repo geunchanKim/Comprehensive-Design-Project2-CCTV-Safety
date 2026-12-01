@@ -15,8 +15,10 @@
     python tools/demo_replay.py s25/t3 --session classroom-1125-s25-t3-v3 --skip-prepare   # 등록한 세션으로 재생만
     python tools/demo_replay.py s20/t2 --zones tools/demo_zones/classroom-s20-t2.json   # 위험구역 포함
     python tools/demo_replay.py s25/t3 --video-host 192.168.0.10     # 관제 화면을 다른 노트북에서 열 때 (이 노트북 IP)
+    python tools/demo_replay.py s25/t3 --relay-url https://cctv.example.com   # 중계 서버로도 영상 보내기 (전체 흐리게)
 
 위험구역 파일은 docs/specs/risk-zones.md 형식이고, 좌표는 서버 바닥 좌표(m)다. coordinate_frame_id 는 <장소>-1125-xy.
+중계 서버 토큰은 환경변수 VIDEO_UPLOAD_TOKEN 으로만 넣는다. 방법과 주의점은 ai/README.md 와 edge/video_push.py.
 세션은 한 번만 쓸 수 있다. 다시 찍으려면 그냥 다시 실행하면 다음 번호(-v3, -v4 …)로 만든다.
 """
 
@@ -31,6 +33,7 @@ import requests
 AI = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(AI / "edge"))
 from bundle import SESSION_RE  # noqa: E402
+from video_push import add_relay_args, check_relay_args, read_upload_token  # noqa: E402
 
 SERVER = "http://121.182.60.2:32132"
 PPE_V2 = "runs/ppe_v2/weights/last.pt"
@@ -121,6 +124,7 @@ def main():
     p.add_argument("--zones", help="위험구역 JSON (ai 기준 경로, 없으면 구역 없이 등록)")
     p.add_argument("--video-port", type=int, default=8081, help="카메라 영상 포트 (0 = 끄기)")
     p.add_argument("--video-host", default="127.0.0.1", help="영상을 열 주소. 다른 노트북에서 보려면 이 노트북 IP (인증 없음)")
+    add_relay_args(p)
     p.add_argument("--ppe-weights", default=PPE_V2)
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--prepare-only", action="store_true", help="세션 등록만 하고 재생하지 않음")
@@ -129,6 +133,9 @@ def main():
     if a.skip_prepare and not a.session:
         p.error("--skip-prepare requires --session for an already prepared session")
 
+    relay_url = check_relay_args(a)                # 세션은 한 번만 쓸 수 있으니 등록하기 전에 확인
+    if relay_url and not a.prepare_only:
+        read_upload_token()                        # 값은 환경변수 그대로 realtime.py 에 넘어간다 (명령에는 넣지 않음)
     folder, prefix, _, bounds = PLACES[a.place]
     rec = AI / folder / a.scene
     if not (rec / "cam1").exists() or not (rec / "cam2").exists():
@@ -153,7 +160,10 @@ def main():
         print("위험구역: " + ", ".join(f"{z['name']} ({z['zone_id']})" for z in zones["zones"]), flush=True)
     print("화면(성윤) 설정:")
     print(f"  VITE_BACKEND_URL={a.server}\n  VITE_SESSION_ID={session}\n  VITE_CALIBRATION_PROFILE=basic\n  VITE_ALGORITHM=f-cd", flush=True)
-    if a.video_port:
+    if relay_url:
+        print(f"  VIDEO_RELAY_URL={relay_url}\n  VIDEO_VIEW_TOKEN=(성윤이 가진 보기용 토큰)\n"
+              "  VITE_CAMERA_STREAMS=" + ",".join(f"{cam}=/video/{cam}.mjpg" for cam in ("cam1", "cam2")), flush=True)
+    elif a.video_port:
         print("  VITE_CAMERA_STREAMS=" + ",".join(f"{cam}=http://{a.video_host}:{a.video_port}/{cam}.mjpg"
                                                    for cam in ("cam1", "cam2")), flush=True)
     if a.prepare_only:
@@ -162,6 +172,8 @@ def main():
            "--no-save", "--send", "--server", a.server, "--session", session,
            "--ppe", "--ppe-weights", a.ppe_weights,
            "--video-port", str(a.video_port), "--video-host", a.video_host]
+    if relay_url:
+        cmd += ["--relay-url", relay_url] + (["--relay-clear"] if a.relay_clear else [])
     print("재생 시작:", " ".join(cmd[1:]), flush=True)
     raise SystemExit(subprocess.run(cmd, cwd=AI).returncode)
 

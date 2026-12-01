@@ -9,7 +9,8 @@
 - 탐지를 마친 프레임만 내보낸다. 그래서 박스와 사람 위치가 어긋나지 않는다
 - 그리기·JPEG 압축은 보는 사람이 있을 때 이 서버 스레드에서 한다. 탐지 스레드는 프레임만 넘긴다
 - 보는 쪽이 느리면 밀린 프레임은 건너뛰고 가장 최근 것만 보낸다
-- 얼굴이 나오므로 기본은 이 노트북(127.0.0.1)에서만 열린다. 서버로 올리거나 파일로 저장하지 않는다.
+- 얼굴이 나오므로 기본은 이 노트북(127.0.0.1)에서만 열린다. 이 파일은 영상을 서버로 올리거나 저장하지 않는다.
+  (중계 서버로 보내는 기능은 video_push.py)
   인증이 없으니 다른 노트북에서 볼 때만 믿을 수 있는 네트워크에서 --video-host 를 준다
 """
 
@@ -22,13 +23,25 @@ import cv2
 BOUNDARY = "frame"
 COLORS = {"person": (0, 200, 0), "chair": (220, 0, 220)}   # 나머지는 OTHER
 OTHER = (0, 165, 255)
+BLUR_WIDTH = 80                        # 흐리게 할 때 줄이는 가로 크기. 작을수록 더 흐리다
 
 
-def draw_tracks(image, detections: list[dict], width: int):
-    """가로 width 로 줄인 복사본에 박스와 '클래스 #번호'를 그린다 (원본은 그대로)"""
+def blur_frame(image):
+    """화면 전체를 아주 작게 줄였다가 다시 키운다. 세부 정보가 없어져 되돌릴 수 없다"""
+    h, w = image.shape[:2]
+    small_w = min(BLUR_WIDTH, w)
+    small = cv2.resize(image, (small_w, max(round(h * small_w / w), 1)), interpolation=cv2.INTER_AREA)
+    return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def draw_tracks(image, detections: list[dict], width: int, blur: bool = False):
+    """가로 width 로 줄인 복사본에 박스와 '클래스 #번호'를 그린다 (원본은 그대로).
+    blur 면 먼저 화면 전체를 흐리게 하고, 박스와 번호는 그 위에 선명하게 그린다"""
     h, w = image.shape[:2]
     scale = min(1.0, width / w)
     out = cv2.resize(image, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else image.copy()
+    if blur:
+        out = blur_frame(out)
     for d in detections:
         x1, y1, x2, y2 = (round(v * scale) for v in d["bbox"])
         color = COLORS.get(d["cls"], OTHER)
