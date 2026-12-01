@@ -2,6 +2,9 @@
 
 FastAPI의 `/docs`에서 동일한 명세를 대화형으로 확인할 수 있다. 서버 시작 전 `alembic upgrade head`로 테이블을 생성한다.
 
+구역 설정 사진의 바닥 변환은 [`GET /dashboard/floor-mapping`](specs/floor-mapping.md)으로
+세션·프로필별 DB 보정값을 조회한다. 기존 바닥 좌표 구역 저장 형식은 유지한다.
+
 ## 세션 규칙
 
 ### 실측 이후 합의한 서버 기본값
