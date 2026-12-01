@@ -521,6 +521,9 @@
 
 .level-tag--danger { background: var(--danger); }
 .level-tag--warning { background: var(--warning); }
+/* 끝났지만 확인을 기다리는 경고 */
+.level-tag--ended { background: var(--line-strong); color: var(--text); }
+.stage-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
 
 .detail-list {
   margin: 0;
@@ -631,14 +634,26 @@
 .stat-grid dt { font-size: 11px; color: var(--muted); }
 .stat-grid dd { margin: 4px 0 0; font-size: 26px; font-weight: 600; }
 
-.escalation {
+/* 경고음 상태 줄. 막혀 있으면 눈에 띄게 */
+.alarm-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border-radius: 8px;
   background: rgba(245, 184, 61, 0.08);
   border: 1px solid rgba(245, 184, 61, 0.35);
-  font-size: 12px;
+  font-size: 13px;
 }
+.alarm-bar--blocked {
+  background: rgba(255, 90, 85, 0.12);
+  border-color: var(--danger);
+  color: var(--danger-text);
+  font-weight: 600;
+}
+.alarm-bar--muted { color: var(--muted); }
 
 .field {
   display: flex;
