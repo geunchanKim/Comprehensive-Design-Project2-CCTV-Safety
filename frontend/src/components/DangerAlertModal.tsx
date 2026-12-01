@@ -40,14 +40,11 @@ export default function DangerAlertModal({ alerts, areas, nowMs, onAcknowledge }
   const ringing = pending.some((a) => !mutedIds.has(a.alertId))
   const alarm = useAlarm(ringing)
 
-  // 다른 화면에서 확인된 경고도 끈 목록에서 뺀다. 같은 ID가 다시 위험해지면 또 울려야 한다
+  // 확인된 경고는 새 목록을 받은 뒤 끈 목록에서 뺀다(이 화면·다른 화면 모두). 같은 ID가 다시 위험해지면 또 울려야 한다.
+  // 확인 직후 바로 빼면 새 목록이 오기 전 한순간 미확인·소리 켬 상태가 되어 경고음이 한 번 난다
   const acked = alerts.filter((a) => a.acknowledged && mutedIds.has(a.alertId)).map((a) => a.alertId)
   if (acked.length > 0) setMutedIds(without(mutedIds, acked))
 
-  const acknowledge = async (alertId: string, action: string | null) => {
-    await onAcknowledge(alertId, action)
-    setMutedIds((prev) => without(prev, [alertId]))
-  }
   const muteCurrent = () => setMutedIds((prev) => new Set([...prev, ...pending.map((a) => a.alertId)]))
   const unmuteCurrent = () => setMutedIds((prev) => without(prev, pending.map((a) => a.alertId)))
 
@@ -56,7 +53,7 @@ export default function DangerAlertModal({ alerts, areas, nowMs, onAcknowledge }
   // 경고가 바뀌면 key로 새로 마운트해서 이전 경고의 평면도·조치 선택이 남지 않게 한다
   return (
     <DangerAlert key={alert.alertId} alert={alert} moreCount={pending.length - 1}
-      area={areas.find((a) => a.areaId === alert.areaId)} nowMs={nowMs} onAcknowledge={acknowledge}
+      area={areas.find((a) => a.areaId === alert.areaId)} nowMs={nowMs} onAcknowledge={onAcknowledge}
       alarm={alarm} onMute={muteCurrent} onUnmute={unmuteCurrent} />
   )
 }
@@ -150,7 +147,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
             <p className="stage-line">
               <span className={`level-tag level-tag--${stage.tag}`}>지금 {stage.text}</span>
               {stage.tag === 'warning' && <span className="muted small">위험에서 주의로 내려왔습니다. 확인 전까지 닫히지 않습니다</span>}
-              {stage.tag === 'ended' && <span className="muted small">상황은 끝났습니다. 아래 내용은 마지막 상태입니다</span>}
+              {stage.tag === 'ended' && <span className="muted small">상황은 끝났습니다. 아래 거리는 마지막으로 측정한 값입니다</span>}
             </p>
             <h2 id="danger-title">{title}</h2>
             <span className="muted">{KIND_TEXT[alert.kind]}</span>
