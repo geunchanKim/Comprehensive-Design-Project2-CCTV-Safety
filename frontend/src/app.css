@@ -144,7 +144,7 @@
   border-radius: 10px;
   background: rgba(255, 90, 85, 0.12);
   border: 1px solid rgba(255, 90, 85, 0.55);
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .kpis {
@@ -223,6 +223,79 @@
   gap: 16px;
 }
 
+.area-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(420px, 1.6fr) minmax(280px, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.area-layout > .side-panel { max-width: none; }
+
+.camera-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.camera-feed__frame {
+  aspect-ratio: 16 / 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+
+.camera-feed__frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 1100px) {
+  .area-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 넓은 화면에서는 구역 화면을 창 높이에 맞춰 전체 스크롤을 없앤다.
+   넘치는 내용은 각 열 안에서만 스크롤한다 */
+@media (min-width: 1101px) {
+  .page--fit {
+    height: 100vh;
+    box-sizing: border-box;
+    padding-bottom: 16px;
+    overflow: hidden;
+  }
+  .page--fit > .area-layout {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .page--fit .camera-column {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  /* 오른쪽 열: 경고 목록만 스크롤하고 선택 객체 카드는 아래에 항상 보이게 둔다 */
+  .page--fit .side-panel { min-height: 0; }
+  .page--fit .side-panel > * { flex: none; }
+  .page--fit .side-panel > .alert-list-card {
+    flex: 0 1 auto;
+    min-height: 120px;
+    overflow-y: auto;
+  }
+  .page--fit .floor-plan-card { min-height: 0; }
+  .page--fit .floor-plan-card .floor-plan {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto !important;
+  }
+}
+
 .card {
   display: flex;
   flex-direction: column;
@@ -273,6 +346,10 @@
 .btn:disabled { opacity: 0.6; cursor: default; }
 .btn--ghost { background: transparent; }
 .btn--large { flex: 1 1 160px; min-height: 48px; font-size: 14px; font-weight: 600; border-radius: 10px; }
+/* 위험 대응 버튼: 급할 때 바로 누를 수 있게 크게 */
+.btn--xl { min-height: 64px; font-size: 17px; font-weight: 700; border-radius: 10px; }
+.action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.alert-card .btn { min-height: 44px; padding: 0 10px; font-size: 13px; white-space: nowrap; }
 
 .btn--danger {
   background: var(--danger);
@@ -312,6 +389,8 @@
 }
 
 .plan-object[role='button'] { cursor: pointer; }
+/* 평면도를 눌렀을 때 글자 선택 하이라이트나 터치 강조가 칸처럼 번쩍이지 않게 막는다 */
+.floor-plan { user-select: none; -webkit-tap-highlight-color: transparent; }
 .plan-object:focus { outline: none; }
 .plan-object:focus-visible circle,
 .plan-object:focus-visible rect { stroke: var(--accent); }
@@ -391,6 +470,47 @@
   font-size: 13px;
 }
 
+/* 위험 경고는 멀리서도 읽히게 크게 */
+.alert-card--danger .alert-card__title { font-size: 16px; font-weight: 700; }
+.alert-card--danger .alert-card__metrics { font-size: 16px; font-weight: 600; color: var(--danger-text); }
+
+/* 경고 근거가 추정 위치일 때 */
+.basis-tag {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px dashed var(--muted);
+  color: var(--subtle);
+  font-size: 12px;
+}
+
+/* 화면 신뢰 상태 (감시 정상 / 일부 제한 / 감시 불가) */
+.trust {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.trust__detail { color: var(--muted); }
+.trust--limited { border-color: rgba(245, 184, 61, 0.6); background: rgba(245, 184, 61, 0.08); }
+.trust--limited b { color: var(--warning); }
+.trust--blind { border-color: var(--danger); background: rgba(255, 90, 85, 0.12); }
+.trust--blind b { color: var(--danger-text); }
+.trust--blind .trust__detail { color: var(--text); }
+
+/* 경고에 걸린 객체가 보이는 카메라 칸 */
+.camera-feed--danger { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
+.camera-feed--warning { border-color: rgba(245, 184, 61, 0.7); }
+.camera-feed__alert { margin: 0; font-size: 12px; font-weight: 600; }
+.camera-feed--danger .camera-feed__alert { color: var(--danger-text); }
+.camera-feed--warning .camera-feed__alert { color: var(--warning); }
+
 .level-tag {
   padding: 2px 8px;
   border-radius: 4px;
@@ -412,11 +532,6 @@
 
 .detail-list dt { color: var(--muted); }
 .detail-list dd { margin: 0; text-align: right; }
-
-.snap-row {
-  display: flex;
-  gap: 8px;
-}
 
 .placeholder-box {
   flex: 1;
@@ -497,7 +612,8 @@
   gap: 6px;
 }
 
-.danger-modal__snapshot .floor-plan { max-height: 300px; }
+.danger-modal__snapshot .floor-plan { max-height: 240px; }
+.danger-modal__snapshot .camera-feed__frame { max-height: 260px; }
 
 .stat-grid {
   margin: 0;
@@ -513,7 +629,7 @@
 }
 
 .stat-grid dt { font-size: 11px; color: var(--muted); }
-.stat-grid dd { margin: 4px 0 0; font-size: 20px; font-weight: 600; }
+.stat-grid dd { margin: 4px 0 0; font-size: 26px; font-weight: 600; }
 
 .escalation {
   margin: 0;

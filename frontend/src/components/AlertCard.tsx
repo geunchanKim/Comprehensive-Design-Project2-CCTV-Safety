@@ -8,9 +8,11 @@ interface Props {
   areaName?: string
   onLocate?: () => void
   onAcknowledge?: () => void
+  // 경고 근거 위치가 추정일 때의 문구 (alertBasis)
+  basis?: string | null
 }
 
-export default function AlertCard({ alert, title, nowMs, areaName, onLocate, onAcknowledge }: Props) {
+export default function AlertCard({ alert, title, nowMs, areaName, onLocate, onAcknowledge, basis }: Props) {
   const hasMetrics = alert.distanceM !== undefined
   return (
     <article className={`alert-card alert-card--${alert.level}`}>
@@ -24,6 +26,7 @@ export default function AlertCard({ alert, title, nowMs, areaName, onLocate, onA
         {KIND_TEXT[alert.kind]}
         {alert.acknowledged ? ' · 확인됨' : ''}
       </span>
+      {basis && <span className="basis-tag">{basis}</span>}
       {hasMetrics && (
         <div className="alert-card__metrics mono">
           <span><span className="muted">거리 </span>{alert.distanceM?.toFixed(2)} m</span>

@@ -25,7 +25,8 @@ interface Props {
 }
 
 const ALL_LAYERS: FloorPlanLayers = { trail: true, fov: true, zones: true }
-const LEVEL_COLOR = { safe: 'var(--text)', warning: 'var(--warning)', danger: 'var(--danger)' }
+// 정상은 회색으로 낮춰 두고, 색은 주의·위험에만 쓴다
+const LEVEL_COLOR = { safe: '#8593a3', warning: 'var(--warning)', danger: 'var(--danger)' }
 const ARROW_SECONDS = 0.8
 
 // 구역 평면도. 월드 좌표(m)를 SVG 좌표로 옮겨 그리고, 표식 크기만 화면 기준(px)으로 환산한다.
