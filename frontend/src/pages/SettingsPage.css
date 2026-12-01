@@ -121,9 +121,20 @@
 }
 .zone-list li {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
 }
+.zone-list__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.zone-list li .btn { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.zone-list__editing b { color: var(--warning); }
+.zone-editing { border-color: var(--warning); }
 .zone-list li:last-child { border-bottom: 0; padding-bottom: 0; }

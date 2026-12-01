@@ -24,6 +24,10 @@ export default function SettingsPage() {
   const [serverError, setServerError] = useState<string | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
   const [saving, setSaving] = useState(false)
+  // 고치는 중인 저장 구역. 그 구역의 점을 초안으로 불러와 같은 zone_id로 다시 저장한다
+  const [editingId, setEditingId] = useState<string | null>(null)
+  // 삭제 확인을 기다리는 구역
+  const [deletingId, setDeletingId] = useState<string | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   // 끌고 있는 점. 끌기가 끝난 직후의 click은 새 점으로 치지 않는다
   const dragRef = useRef<{ index: number; origin: Point; blocked: boolean } | null>(null)
@@ -111,38 +115,66 @@ export default function SettingsPage() {
     ?? (name.trim().length > 128 ? '구역 이름은 128자까지 쓸 수 있습니다' : null)
     ?? (distance.trim() === '' || !Number.isFinite(distanceM) || distanceM < 0 ? '주의 거리는 0 이상의 숫자로 입력해 주세요' : null)
 
-  const save = async () => {
-    if (!mapping || formProblem || frameMismatch) return
+  const resetDraft = () => {
+    setDraft([])
+    setName('')
+    setDistance('0.5')
+    setEditingId(null)
+  }
+
+  // 서버 구역 목록을 바꾼다. 직전에 최신 목록과 버전을 다시 받아 그 위에 change를 적용한다.
+  // PUT은 구역 전체를 바꾸므로 다른 구역도 함께 보낸다. 실패하면 찍은 점은 그대로 둔다
+  const commit = async (change: (zones: RiskZone[]) => RiskZone[], done: () => void) => {
+    if (!mapping) return
     setSaving(true)
     setMessage(null)
     try {
-      // 저장 직전에 최신 구역과 버전을 다시 받는다. PUT은 구역 전체를 바꾸므로 기존 구역도 함께 보낸다
       const latest = await getZones()
       if (latest.zoneSet.coordinate_frame_id !== mapping.coordinate_frame_id) {
         setServer(latest)
         return
       }
-      const zone: RiskZone = {
-        zone_id: `zone-${Date.now()}`,
-        name: name.trim(),
-        vertices: draft, // 첫 점을 끝에 다시 넣지 않는다
-        warning_distance_m: distanceM,
-        enabled: true,
-      }
-      await putZones({ ...latest.zoneSet, zones: [...latest.zoneSet.zones, zone] }, latest.etag)
-      setDraft([])
-      setName('')
-      setDistance('0.5')
-      setMessage({ kind: 'ok', text: `"${zone.name}" 구역을 저장했습니다. 관제 지도에는 재생이 시작되고 첫 데이터가 온 뒤 나타납니다` })
+      await putZones({ ...latest.zoneSet, zones: change(latest.zoneSet.zones) }, latest.etag)
+      done()
       await reloadZones()
     } catch (e) {
-      // 실패해도 찍은 점은 그대로 둔다
       setMessage({ kind: 'error', text: (e as Error).message })
       if (e instanceof ZonesError && e.status === 412) await reloadZones()
     } finally {
       setSaving(false)
     }
   }
+
+  const save = () => {
+    if (formProblem || frameMismatch) return
+    const fields = { name: name.trim(), vertices: draft, warning_distance_m: distanceM } // 첫 점을 끝에 다시 넣지 않는다
+    const editing = editingId
+    return commit((zones) => {
+      if (!editing) return [...zones, { zone_id: `zone-${Date.now()}`, enabled: true, ...fields }]
+      if (!zones.some((z) => z.zone_id === editing)) {
+        throw new Error('그 사이 다른 사람이 이 구역을 지웠습니다. 수정 취소 후 새 구역으로 저장해 주세요')
+      }
+      return zones.map((z) => (z.zone_id === editing ? { ...z, ...fields } : z))
+    }, () => {
+      resetDraft()
+      setMessage({ kind: 'ok', text: `"${fields.name}" 구역을 ${editing ? '수정' : '저장'}했습니다. 관제 지도에는 재생이 시작되고 첫 데이터가 온 뒤 나타납니다` })
+    })
+  }
+
+  const startEdit = (zone: RiskZone) => {
+    setEditingId(zone.zone_id)
+    setDraft(zone.vertices.map(([x, y]): Point => [x, y]))
+    setName(zone.name)
+    setDistance(String(zone.warning_distance_m))
+    setDeletingId(null)
+    setMessage({ kind: 'info', text: `"${zone.name}" 구역을 고치는 중입니다. 점을 끌어 옮기거나 다시 찍은 뒤 수정 저장을 누르세요` })
+  }
+
+  const remove = (zone: RiskZone) => commit((zones) => zones.filter((z) => z.zone_id !== zone.zone_id), () => {
+    if (editingId === zone.zone_id) resetDraft()
+    setDeletingId(null)
+    setMessage({ kind: 'ok', text: `"${zone.name}" 구역을 삭제했습니다` })
+  })
 
   const savedZones = server?.zoneSet.zones ?? []
   const draftImage = mapping ? draft.map((p) => toImage(mapping, cameraId, [p])?.[0] ?? null) : []
@@ -179,7 +211,7 @@ export default function SettingsPage() {
                 onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
                 role="img" aria-label={`${cameraId.toUpperCase()} 사진. 바닥을 클릭해 구역 점을 찍습니다`}>
                 <image href={`${DATA_DIR}/${mapping.cameras[cameraId].image}`} width={mapping.image_size[0]} height={mapping.image_size[1]} />
-                {savedZones.map((z) => {
+                {savedZones.filter((z) => z.zone_id !== editingId).map((z) => {
                   const pts = toImage(mapping, cameraId, z.vertices)
                   if (!pts) return null
                   const [cx, cy] = centroid(pts)
@@ -213,12 +245,16 @@ export default function SettingsPage() {
         </section>
 
         <aside className="zone-side">
-          <section className="card" aria-label="새 구역">
-            <h2>새 구역 <span className="muted mono small">점 {draft.length}개</span></h2>
+          <section className={`card${editingId ? ' zone-editing' : ''}`} aria-label={editingId ? '구역 수정' : '새 구역'}>
+            <h2>{editingId ? '구역 수정' : '새 구역'} <span className="muted mono small">점 {draft.length}개</span></h2>
             <div className="btn-row">
               <button type="button" className="btn" onClick={() => setDraft(draft.slice(0, -1))} disabled={draft.length === 0 || saving}>되돌리기</button>
               <button type="button" className="btn" onClick={() => setDraft([])} disabled={draft.length === 0 || saving}>전체 지우기</button>
+              {editingId && (
+                <button type="button" className="btn" onClick={() => { resetDraft(); setMessage(null) }} disabled={saving}>수정 취소</button>
+              )}
             </div>
+            {draft.length === 0 && <p className="muted small">왼쪽 사진에서 바닥을 클릭해 첫 점을 찍으세요.</p>}
             <label className="field">
               구역 이름
               <input value={name} onChange={(e) => setName(e.target.value)} maxLength={128} placeholder="예: 지게차 통로" />
@@ -234,7 +270,7 @@ export default function SettingsPage() {
             )}
             <button type="button" className="btn btn--large zone-save" onClick={save}
               disabled={saving || !mapping || formProblem !== null || frameMismatch !== null}>
-              {saving ? '저장 중…' : '서버에 저장'}
+              {saving ? '저장 중…' : editingId ? '수정 저장' : '서버에 저장'}
             </button>
             {(frameMismatch ?? (draft.length > 0 ? formProblem : null)) && (
               <p className="muted small">{frameMismatch ?? formProblem}</p>
@@ -252,13 +288,27 @@ export default function SettingsPage() {
             {server && savedZones.length === 0 && <p className="muted small">저장된 구역이 없습니다.</p>}
             <ul className="zone-list">
               {savedZones.map((z) => (
-                <li key={z.zone_id}>
-                  <b>{z.name}</b>
-                  <span className="muted small">
-                    주의 {z.warning_distance_m} m · 점 {z.vertices.length}개
-                    {!z.enabled && ' · 꺼짐'}
-                    {mapping && !toImage(mapping, cameraId, z.vertices) && ` · ${cameraId.toUpperCase()}에서 안 보임`}
-                  </span>
+                <li key={z.zone_id} className={z.zone_id === editingId ? 'zone-list__editing' : undefined}>
+                  <div className="zone-list__info">
+                    <b>{z.name}</b>
+                    <span className="muted small">
+                      주의 {z.warning_distance_m} m · 점 {z.vertices.length}개
+                      {!z.enabled && ' · 꺼짐'}
+                      {z.zone_id === editingId && ' · 수정 중'}
+                      {mapping && !toImage(mapping, cameraId, z.vertices) && ` · ${cameraId.toUpperCase()}에서 안 보임`}
+                    </span>
+                  </div>
+                  {deletingId === z.zone_id ? (
+                    <div className="btn-row">
+                      <button type="button" className="btn btn--danger" onClick={() => remove(z)} disabled={saving}>삭제</button>
+                      <button type="button" className="btn" onClick={() => setDeletingId(null)} disabled={saving}>취소</button>
+                    </div>
+                  ) : (
+                    <div className="btn-row">
+                      <button type="button" className="btn" onClick={() => startEdit(z)} disabled={saving || z.zone_id === editingId || !mapping}>수정</button>
+                      <button type="button" className="btn btn--ghost" onClick={() => setDeletingId(z.zone_id)} disabled={saving}>삭제</button>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
