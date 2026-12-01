@@ -4,11 +4,11 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { convert, pickFloor, polygonProblem, toImage, type FloorMapping, type Point } from '../src/lib/floorMapping.ts'
 
-// 화면이 불러오는 파일과 같은 파일로 검사한다
-const mapping: FloorMapping = JSON.parse(readFileSync(new URL('../public/zone-select/floor-mapping.json', import.meta.url), 'utf8'))
+// 11/25 basic 보정으로 만든 수작업 검증 자료 (check_points·example_zones_px 포함)
+const mapping: FloorMapping = JSON.parse(readFileSync(new URL('./fixtures/floor-mapping-1125.json', import.meta.url), 'utf8'))
 
 test('check_points: 사진 좌표 → 바닥 좌표 오차 0.001m 이내', () => {
-  for (const c of mapping.check_points) {
+  for (const c of mapping.check_points ?? []) {
     const floor = convert(mapping.cameras[c.camera_id].image_to_floor, c.pixel)
     assert.ok(floor, `${c.camera_id} ${c.pixel}`)
     assert.ok(Math.hypot(floor[0] - c.floor[0], floor[1] - c.floor[1]) < 0.001, `${c.camera_id} ${c.pixel} → ${floor}`)

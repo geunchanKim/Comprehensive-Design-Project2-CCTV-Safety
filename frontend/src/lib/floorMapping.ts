@@ -1,5 +1,5 @@
 // 카메라 사진 좌표(px)와 바닥 좌표(m)를 서로 바꾼다.
-// 데이터는 public/zone-select/floor-mapping.json (카메라별 3×3 변환 행렬).
+// 데이터는 서버 GET /dashboard/floor-mapping (세션 카메라 보정값으로 만든 카메라별 3×3 변환 행렬).
 // node 테스트에서도 그대로 불러오므로 이 파일은 런타임 import와 import.meta.env를 쓰지 않는다.
 
 export type Point = [number, number]
@@ -16,7 +16,11 @@ export interface FloorMapping {
   image_size: [number, number]
   map_bounds: { x_min: number; x_max: number; y_min: number; y_max: number }
   cameras: Record<string, CameraMapping>
-  check_points: { camera_id: string; pixel: Point; floor: Point }[]
+  calibration?: string
+  // 렌즈 왜곡을 반영하지 않은 pinhole 근사면 false. 사진 가장자리일수록 오차가 커진다
+  distortion_corrected?: boolean
+  // 아래 둘은 수작업 검증 자료(테스트용). 서버는 check_points를 빈 배열로 준다
+  check_points?: { camera_id: string; pixel: Point; floor: Point }[]
   example_zones_px?: Record<string, Record<string, Point[]>>
 }
 

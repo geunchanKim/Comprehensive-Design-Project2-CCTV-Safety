@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
+import { getFloorMapping } from '../api/floorMapping'
 import { getZones, putZones, ZonesError, type RiskZone, type ZonesWithVersion } from '../api/zones'
 import { pickFloor, polygonProblem, toImage, type FloorMapping, type Point } from '../lib/floorMapping'
 import './SettingsPage.css'
 
 // 카메라 사진 위에서 바닥을 클릭해 위험구역을 그리고 서버에 저장한다.
+// 바닥 변환은 서버(GET /dashboard/floor-mapping)가 세션 카메라 보정값으로 계산해 준다.
 // 찍은 점은 바닥 좌표(m)로 들고 있어서, 다른 카메라 사진으로 바꿔도 같은 구역이 그 사진 위에 다시 그려진다.
 
-const DATA_DIR = '/zone-select'
-const CAMERAS = ['cam1', 'cam2'] as const
-type CameraId = (typeof CAMERAS)[number]
+// 사진은 저장소에 없다. 보정 때와 같은 해상도·화각의 캡처를 이 폴더에 넣는다
+const PHOTO_DIR = '/zone-select'
+type CameraId = string
 type Message = { kind: 'error' | 'ok' | 'info'; text: string }
 
 const SESSION_ID = import.meta.env.VITE_SESSION_ID as string | undefined
@@ -18,7 +20,7 @@ export default function SettingsPage() {
   const [mappingError, setMappingError] = useState<string | null>(null)
   const [cameraId, setCameraId] = useState<CameraId>('cam1')
   // 사진은 저장소에 없으므로 빠져 있을 수 있다. 없으면 넣을 곳을 안내한다
-  const [missingImages, setMissingImages] = useState<Partial<Record<CameraId, boolean>>>({})
+  const [missingImages, setMissingImages] = useState<Record<CameraId, boolean>>({})
   const [draft, setDraft] = useState<Point[]>([])
   const [name, setName] = useState('')
   const [distance, setDistance] = useState('0.5')
@@ -37,10 +39,13 @@ export default function SettingsPage() {
 
   useEffect(() => {
     const ctrl = new AbortController()
-    fetch(`${DATA_DIR}/floor-mapping.json`, { signal: ctrl.signal })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`${res.status}`))))
-      .then((data: FloorMapping) => setMapping(data))
-      .catch((e: Error) => { if (e.name !== 'AbortError') setMappingError(`바닥 변환 데이터를 불러오지 못했습니다 (${e.message})`) })
+    getFloorMapping(ctrl.signal)
+      .then((data) => {
+        setMapping(data)
+        // 서버가 주는 카메라 중 첫 번째를 고른다
+        setCameraId((id) => (data.cameras[id] ? id : Object.keys(data.cameras).sort()[0] ?? id))
+      })
+      .catch((e: Error) => { if (e.name !== 'AbortError') setMappingError(e.message) })
     getZones(ctrl.signal)
       .then(setServer)
       .catch((e: Error) => { if (e.name !== 'AbortError') setServerError(e.message) })
@@ -198,7 +203,7 @@ export default function SettingsPage() {
         <section className="card" aria-label="카메라 사진에서 구역 고르기">
           <div className="card__head">
             <h2 className="grow">구역 그리기</h2>
-            {CAMERAS.map((id) => (
+            {Object.keys(mapping?.cameras ?? {}).sort().map((id) => (
               <button key={id} type="button" className="toggle" aria-pressed={cameraId === id} onClick={() => setCameraId(id)}>
                 {id.toUpperCase()}
               </button>
@@ -206,13 +211,14 @@ export default function SettingsPage() {
           </div>
           <p className="muted small">
             벽이나 물건이 아니라 <b>바닥에 닿는 곳</b>을 둘레를 따라 순서대로 클릭하세요. 3개 이상, 네 모서리(4개)를 추천합니다. 찍은 점은 끌어서 옮길 수 있습니다.
+            {mapping?.distortion_corrected === false && ' 렌즈 왜곡은 반영하지 않은 근사라서 사진 가장자리일수록 위치 오차가 커집니다.'}
           </p>
           <div className="zone-canvas">
             {mapping ? (
               <svg ref={svgRef} viewBox={`0 0 ${mapping.image_size[0]} ${mapping.image_size[1]}`} onClick={onClick}
                 onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
                 role="img" aria-label={`${cameraId.toUpperCase()} 사진. 바닥을 클릭해 구역 점을 찍습니다`}>
-                <image href={`${DATA_DIR}/${mapping.cameras[cameraId].image}`} width={mapping.image_size[0]} height={mapping.image_size[1]}
+                <image href={`${PHOTO_DIR}/${mapping.cameras[cameraId].image}`} width={mapping.image_size[0]} height={mapping.image_size[1]}
                   onError={() => setMissingImages((m) => ({ ...m, [cameraId]: true }))}
                   onLoad={() => setMissingImages((m) => ({ ...m, [cameraId]: false }))} />
                 {savedZones.filter((z) => z.zone_id !== editingId).map((z) => {
@@ -247,8 +253,8 @@ export default function SettingsPage() {
           </div>
           {mapping && missingImages[cameraId] && (
             <p className="zone-message zone-message--error" role="alert">
-              {cameraId.toUpperCase()} 사진이 없습니다. 사진은 저장소에 올리지 않으므로 받은 <code>{mapping.cameras[cameraId].image}</code>를
-              <code> frontend/public/zone-select/</code>에 넣어 주세요.
+              {cameraId.toUpperCase()} 사진이 없습니다. 사진은 저장소에 올리지 않으므로, 이 세션 보정 때와 같은 해상도·화각으로 찍은
+              <code> {mapping.cameras[cameraId].image}</code>를 <code>frontend/public/zone-select/</code>에 넣어 주세요.
             </p>
           )}
           {draftHidden && <p className="zone-message zone-message--info">찍은 구역이 {cameraId.toUpperCase()}에서는 보이지 않는 위치입니다.</p>}

@@ -47,7 +47,7 @@ const zonesUrl = () => {
 }
 
 // FastAPI 오류 응답의 detail을 사람이 읽을 수 있게 한 줄로
-async function detailOf(res: Response) {
+export async function detailOf(res: Response) {
   try {
     const body = await res.json()
     if (typeof body.detail === 'string') return body.detail
