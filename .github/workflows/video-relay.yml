@@ -1,0 +1,16 @@
+name: Video relay
+on:
+  pull_request:
+    paths: ["video-relay/**", ".github/workflows/video-relay.yml"]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r video-relay/requirements-dev.txt
+      - run: python -m pytest video-relay/tests -q --confcutdir=video-relay/tests
+      - run: docker build -t video-relay-test video-relay
