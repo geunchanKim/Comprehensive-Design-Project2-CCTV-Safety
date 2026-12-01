@@ -84,3 +84,11 @@ export const formatSince = (ms: number) => {
 
 export const formatClock = (ms: number) =>
   new Date(ms).toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+// 경고의 근거 위치가 추정일 때 그 사실을 알려주는 문구. 두 카메라로 확인된 위치면 null
+export function alertBasis(alert: Alert, objects: TrackedObject[]): string | null {
+  const involved = objects.filter((o) => o.objectId === alert.object1Id || o.objectId === alert.object2Id)
+  if (involved.some((o) => o.positionSource === 'held')) return '가려진 물체의 마지막 위치 기반'
+  if (involved.some((o) => o.positionSource === 'single_camera')) return '카메라 한 대 추정 위치 기반'
+  return null
+}
