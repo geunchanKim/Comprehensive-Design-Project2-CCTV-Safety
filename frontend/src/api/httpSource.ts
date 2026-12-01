@@ -111,7 +111,8 @@ interface ApiZone {
 
 const value = <T>(snake: T | undefined, camel: T | undefined, fallback: T): T => snake ?? camel ?? fallback
 
-const queryFor = (areaId?: string) => {
+// 운영 조건(session_id·calibration_profile·algorithm) 쿼리. 구역 설정 화면도 같은 조건을 쓴다
+export const queryFor = (areaId?: string) => {
   const query = new URLSearchParams()
   if (areaId) query.set('area_id', areaId)
   const conditions = [
