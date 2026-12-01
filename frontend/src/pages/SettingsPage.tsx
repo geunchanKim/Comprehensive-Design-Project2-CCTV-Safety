@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react'
 import { getZones, putZones, ZonesError, type RiskZone, type ZonesWithVersion } from '../api/zones'
 import { pickFloor, polygonProblem, toImage, type FloorMapping, type Point } from '../lib/floorMapping'
 import './SettingsPage.css'
@@ -25,6 +25,9 @@ export default function SettingsPage() {
   const [message, setMessage] = useState<Message | null>(null)
   const [saving, setSaving] = useState(false)
   const svgRef = useRef<SVGSVGElement>(null)
+  // 끌고 있는 점. 끌기가 끝난 직후의 click은 새 점으로 치지 않는다
+  const dragRef = useRef<{ index: number; origin: Point; blocked: boolean } | null>(null)
+  const skipClickRef = useRef(false)
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -48,18 +51,55 @@ export default function SettingsPage() {
   }
 
   // 화면 크기와 상관없이 클릭 위치를 사진 좌표(1920×1080)로 바꾼다
-  const onClick = (e: MouseEvent<SVGSVGElement>) => {
-    const svg = svgRef.current
-    const ctm = svg?.getScreenCTM()
-    if (!mapping || !ctm) return
+  const toPixel = (e: MouseEvent): Point | null => {
+    const ctm = svgRef.current?.getScreenCTM()
+    if (!ctm) return null
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse())
-    const result = pickFloor(mapping, cameraId, [p.x, p.y], draft)
+    return [p.x, p.y]
+  }
+
+  const onClick = (e: MouseEvent<SVGSVGElement>) => {
+    if (skipClickRef.current) {
+      skipClickRef.current = false
+      return
+    }
+    const pixel = toPixel(e)
+    if (!mapping || !pixel) return
+    const result = pickFloor(mapping, cameraId, pixel, draft)
     if (!result.ok) {
       setMessage({ kind: 'error', text: result.reason })
       return
     }
     setDraft([...draft, result.floor])
     setMessage(null)
+  }
+
+  // 찍은 점 끌어서 옮기기. 바닥이 아닌 곳에서 놓으면 원래 자리로 되돌린다
+  const startDrag = (index: number) => (e: PointerEvent<SVGGElement>) => {
+    if (saving) return
+    e.stopPropagation()
+    svgRef.current?.setPointerCapture(e.pointerId)
+    dragRef.current = { index, origin: draft[index], blocked: false }
+  }
+
+  const onPointerMove = (e: PointerEvent<SVGSVGElement>) => {
+    const drag = dragRef.current
+    const pixel = toPixel(e)
+    if (!drag || !mapping || !pixel) return
+    const result = pickFloor(mapping, cameraId, pixel, draft.filter((_, i) => i !== drag.index))
+    drag.blocked = !result.ok
+    if (result.ok) setDraft(draft.map((p, i) => (i === drag.index ? result.floor : p)))
+  }
+
+  const endDrag = () => {
+    const drag = dragRef.current
+    if (!drag) return
+    dragRef.current = null
+    // 바로 뒤따르는 click만 막고, click이 오지 않아도 다음 클릭은 정상 처리되게 곧 푼다
+    skipClickRef.current = true
+    setTimeout(() => { skipClickRef.current = false }, 0)
+    if (drag.blocked) setDraft((d) => d.map((p, i) => (i === drag.index ? drag.origin : p)))
+    setMessage(drag.blocked ? { kind: 'error', text: '바닥이 아닌 곳이라 점을 원래 자리로 되돌렸습니다' } : null)
   }
 
   const frameMismatch = mapping && server && server.zoneSet.coordinate_frame_id !== mapping.coordinate_frame_id
@@ -131,11 +171,12 @@ export default function SettingsPage() {
             ))}
           </div>
           <p className="muted small">
-            벽이나 물건이 아니라 <b>바닥에 닿는 곳</b>을 둘레를 따라 순서대로 클릭하세요. 3개 이상, 네 모서리(4개)를 추천합니다.
+            벽이나 물건이 아니라 <b>바닥에 닿는 곳</b>을 둘레를 따라 순서대로 클릭하세요. 3개 이상, 네 모서리(4개)를 추천합니다. 찍은 점은 끌어서 옮길 수 있습니다.
           </p>
           <div className="zone-canvas">
             {mapping ? (
               <svg ref={svgRef} viewBox={`0 0 ${mapping.image_size[0]} ${mapping.image_size[1]}`} onClick={onClick}
+                onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
                 role="img" aria-label={`${cameraId.toUpperCase()} 사진. 바닥을 클릭해 구역 점을 찍습니다`}>
                 <image href={`${DATA_DIR}/${mapping.cameras[cameraId].image}`} width={mapping.image_size[0]} height={mapping.image_size[1]} />
                 {savedZones.map((z) => {
@@ -154,7 +195,9 @@ export default function SettingsPage() {
                     {draftVisible.length >= 3 && <polygon points={draftVisible.map((p) => p.join(',')).join(' ')} />}
                     <polyline points={draftVisible.map((p) => p.join(',')).join(' ')} />
                     {draftVisible.map(([x, y], i) => (
-                      <g key={i}>
+                      <g key={i} className="zone-vertex" onPointerDown={startDrag(i)}>
+                        {/* 잡기 쉽게 보이는 점보다 넓은 투명 영역을 둔다 */}
+                        <circle className="zone-vertex__hit" cx={x} cy={y} r={32} />
                         <circle cx={x} cy={y} r={14} />
                         <text x={x} y={y}>{i + 1}</text>
                       </g>

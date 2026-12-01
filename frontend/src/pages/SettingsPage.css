@@ -65,6 +65,9 @@
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
+.zone-vertex { cursor: grab; touch-action: none; }
+.zone-vertex:active { cursor: grabbing; }
+.zone-draft .zone-vertex__hit { fill: transparent; stroke: none; }
 .zone-draft text {
   font-size: 18px;
   fill: #1a1205;
