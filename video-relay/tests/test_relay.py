@@ -179,6 +179,7 @@ def test_real_http_stream_expires_at_three_seconds_and_recovers(tokens):
         with client.stream("GET", "/video/cam1.mjpg", headers=tokens[1]) as response:
             assert response.status_code == 200
             assert response.headers["x-accel-buffering"] == "no"
+            assert response.headers["connection"] == "close"
             body = b"".join(response.iter_bytes())
         elapsed = time.monotonic() - started
         assert 2.5 < elapsed < 4.5
