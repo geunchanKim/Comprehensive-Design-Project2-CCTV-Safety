@@ -204,6 +204,11 @@ interface ApiAlert {
   message?: string
   started_at_ms?: number
   startedAtMs?: number
+  // 서버는 위험까지 간 적이 있으면 reached_danger를 true로 유지한다
+  reached_danger?: boolean
+  reachedDanger?: boolean
+  active?: boolean
+  ended_at_ms?: number | null
   acknowledged: boolean
   action?: string | null
 }
@@ -221,6 +226,10 @@ const mapAlert = (alert: ApiAlert): Alert => ({
   contact: alert.contact,
   message: alert.message,
   startedAtMs: value(alert.started_at_ms, alert.startedAtMs, 0),
+  // 이전 서버는 두 값이 없다. 그때는 지금 단계와 진행 중으로 본다
+  reachedDanger: value(alert.reached_danger, alert.reachedDanger, alert.level === 'danger'),
+  active: alert.active ?? true,
+  ...(alert.ended_at_ms != null ? { endedAtMs: alert.ended_at_ms } : {}),
   acknowledged: alert.acknowledged,
 })
 

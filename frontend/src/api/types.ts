@@ -123,6 +123,11 @@ export interface Alert {
   contact?: Vec2
   message?: string
   startedAtMs: number
+  // 위험까지 간 적이 있으면 주의로 내려가거나 끝나도 true. 확인 전까지 위험 팝업을 유지하는 기준
+  reachedDanger: boolean
+  // false면 상황은 끝났지만 확인을 기다리는 경고
+  active: boolean
+  endedAtMs?: number
   acknowledged: boolean
 }
 
