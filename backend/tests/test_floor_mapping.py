@@ -1,5 +1,6 @@
 import os
 from uuid import uuid4
+from types import SimpleNamespace
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test_cctv.db")
 
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from backend.database import Base, SessionLocal, engine
 from backend.main import app
 from backend.models import Camera
+from backend.floor_mapping import camera_floor_mapping
 
 client = TestClient(app)
 
@@ -98,19 +100,26 @@ def test_condition_isolation_and_precise_profile(scene):
     assert not data["distortion_corrected"]
 
 
-@pytest.mark.parametrize("change", ["singular", "nonfinite", "size"])
+@pytest.mark.parametrize("change", ["singular", "size"])
 def test_invalid_calibration_returns_conflict(scene, change):
     key, _ = scene
     with SessionLocal() as db:
         camera = db.get(Camera, (key["session_id"], "cam1", "basic"))
         if change == "singular":
             camera.translation_vector = [0, 0, 0]
-        elif change == "nonfinite":
-            camera.translation_vector = [float("inf"), 0, 1]
         else:
             camera.image_width = 1280
         db.commit()
     assert client.get("/dashboard/floor-mapping", params=key).status_code == 409
+
+
+def test_nonfinite_calibration_is_rejected_without_database_write():
+    # Infinity is invalid PostgreSQL JSON; exercise the numerical guard directly.
+    camera = SimpleNamespace(id="cam1", intrinsic_matrix=np.eye(3).tolist(),
+                             rotation_matrix=np.eye(3).tolist(),
+                             translation_vector=[float("inf"), 0, 1])
+    with pytest.raises(ValueError, match="camera cam1 has no valid invertible floor mapping"):
+        camera_floor_mapping(camera)
 
 
 def test_condition_validation_and_environment_defaults(scene, monkeypatch):
