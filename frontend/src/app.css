@@ -521,6 +521,9 @@
 
 .level-tag--danger { background: var(--danger); }
 .level-tag--warning { background: var(--warning); }
+/* 끝났지만 확인을 기다리는 경고 */
+.level-tag--ended { background: var(--line-strong); color: var(--text); }
+.stage-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 6px; }
 
 .detail-list {
   margin: 0;

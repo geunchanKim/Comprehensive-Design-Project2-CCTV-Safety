@@ -76,21 +76,21 @@ export const OBJECTS: Record<string, TrackedObject[]> = {
 export const ALERTS: (Omit<Alert, 'startedAtMs'> & { sinceMs: number })[] = [
   {
     alertId: 'a-412', areaId: 'A', kind: 'collision', level: 'danger', object1Id: 3, object2Id: 21,
-    distanceM: 0.76, ttcS: 1.1, contact: { x: 3.62, y: 3.75 }, sinceMs: 2400, acknowledged: false,
+    distanceM: 0.76, ttcS: 1.1, contact: { x: 3.62, y: 3.75 }, sinceMs: 2400, reachedDanger: true, active: true, acknowledged: false,
   },
   {
     alertId: 'a-411', areaId: 'A', kind: 'zone', level: 'warning', object1Id: 5, zoneId: 'z1',
-    distanceM: 0.65, ttcS: 1.9, sinceMs: 3000, acknowledged: false,
+    distanceM: 0.65, ttcS: 1.9, sinceMs: 3000, reachedDanger: false, active: true, acknowledged: false,
   },
   {
     alertId: 'a-413', areaId: 'A', kind: 'collision', level: 'warning', object1Id: 9, object2Id: 14,
-    distanceM: 0.67, sinceMs: 5000, acknowledged: false,
+    distanceM: 0.67, sinceMs: 5000, reachedDanger: false, active: true, acknowledged: false,
   },
-  { alertId: 'a-410', areaId: 'A', kind: 'vest', level: 'warning', object1Id: 9, sinceMs: 12000, acknowledged: false },
-  { alertId: 'a-409', areaId: 'A', kind: 'helmet', level: 'warning', object1Id: 9, sinceMs: 11000, acknowledged: false },
+  { alertId: 'a-410', areaId: 'A', kind: 'vest', level: 'warning', object1Id: 9, sinceMs: 12000, reachedDanger: false, active: true, acknowledged: false },
+  { alertId: 'a-409', areaId: 'A', kind: 'helmet', level: 'warning', object1Id: 9, sinceMs: 11000, reachedDanger: false, active: true, acknowledged: false },
   {
     alertId: 'c-207', areaId: 'C', kind: 'zone', level: 'warning', object1Id: 2, zoneId: 'c-z1', message: '사람 #2 → 적재 구역',
-    distanceM: 0.8, ttcS: 2.4, sinceMs: 41000, acknowledged: false,
+    distanceM: 0.8, ttcS: 2.4, sinceMs: 41000, reachedDanger: false, active: true, acknowledged: false,
   },
-  { alertId: 'e-sys-1', areaId: 'E', kind: 'system', level: 'warning', message: 'CAM2 연결 끊김 · 감시 불가', sinceMs: 240000, acknowledged: false },
+  { alertId: 'e-sys-1', areaId: 'E', kind: 'system', level: 'warning', message: 'CAM2 연결 끊김 · 감시 불가', sinceMs: 240000, reachedDanger: false, active: true, acknowledged: false },
 ]

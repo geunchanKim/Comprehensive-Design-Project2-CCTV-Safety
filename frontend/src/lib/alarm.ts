@@ -50,14 +50,14 @@ function beep(ctx: AudioContext) {
   }
 }
 
-export type AlarmState = 'off' | 'playing' | 'blocked' | 'muted'
+export type AlarmState = 'off' | 'playing' | 'blocked'
 
 // active인 동안 경고음을 반복한다. 소리가 막혀 있으면 'blocked'
-export function useAlarm(active: boolean, muted: boolean): AlarmState {
+export function useAlarm(active: boolean): AlarmState {
   const [running, setRunning] = useState(() => context?.state === 'running')
 
   useEffect(() => {
-    if (!active || muted) return
+    if (!active) return
     const ctx = audio()
     const sync = () => setRunning(ctx.state === 'running')
     ctx.addEventListener('statechange', sync)
@@ -71,9 +71,8 @@ export function useAlarm(active: boolean, muted: boolean): AlarmState {
       clearInterval(timer)
       ctx.removeEventListener('statechange', sync)
     }
-  }, [active, muted])
+  }, [active])
 
   if (!active) return 'off'
-  if (muted) return 'muted'
   return running ? 'playing' : 'blocked'
 }

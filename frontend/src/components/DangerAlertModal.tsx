@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { dataSource } from '../api/source'
 import type { Alert, AreaSnapshot, AreaSummary, Camera, TrackedObject } from '../api/types'
-import { enableAudio, useAlarm } from '../lib/alarm'
+import { enableAudio, useAlarm, type AlarmState } from '../lib/alarm'
 import { alertBasis, alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
 import FloorPlan from './FloorPlan'
 
@@ -20,16 +20,52 @@ interface Props {
   onAcknowledge: (alertId: string, action: string | null) => Promise<void>
 }
 
-// 위험(danger) 발생 시 모든 화면 위에 뜨고, 확인해야만 닫힌다. 주의는 여기 뜨지 않는다
+// 위험까지 간 경고는 주의로 내려가거나 끝나도 확인 전까지 팝업을 유지한다
+const needsConfirm = (a: Alert) => (a.level === 'danger' || a.reachedDanger) && !a.acknowledged
+
+// 지금 상황. 끝난 위험을 현재 상황으로 착각하지 않게 팝업에 함께 보여 준다
+const STAGE = {
+  danger: { text: '위험', tag: 'danger' },
+  warning: { text: '주의', tag: 'warning' },
+  ended: { text: '종료됨', tag: 'ended' },
+} as const
+const stageOf = (a: Alert) => STAGE[!a.active ? 'ended' : a.level]
+
+// 위험 발생 시 모든 화면 위에 뜨고, 확인해야만 닫힌다. 위험까지 가지 않은 주의는 여기 뜨지 않는다.
+// 경고음도 여기서 관리한다. 팝업은 가장 오래된 경고 하나만 보여 주지만, 소리는 미확인 위험 전체를 기준으로 한다
 export default function DangerAlertModal({ alerts, areas, nowMs, onAcknowledge }: Props) {
-  const pending = alerts.filter((a) => a.level === 'danger' && !a.acknowledged).sort((a, b) => a.startedAtMs - b.startedAtMs)
+  const pending = alerts.filter(needsConfirm).sort((a, b) => a.startedAtMs - b.startedAtMs)
+  // 소리를 끈 경고 ID. 끈 뒤에 새 ID가 생기면 다시 울린다
+  const [mutedIds, setMutedIds] = useState<ReadonlySet<string>>(new Set())
+  const ringing = pending.some((a) => !mutedIds.has(a.alertId))
+  const alarm = useAlarm(ringing)
+
+  // 다른 화면에서 확인된 경고도 끈 목록에서 뺀다. 같은 ID가 다시 위험해지면 또 울려야 한다
+  const acked = alerts.filter((a) => a.acknowledged && mutedIds.has(a.alertId)).map((a) => a.alertId)
+  if (acked.length > 0) setMutedIds(without(mutedIds, acked))
+
+  const acknowledge = async (alertId: string, action: string | null) => {
+    await onAcknowledge(alertId, action)
+    setMutedIds((prev) => without(prev, [alertId]))
+  }
+  const muteCurrent = () => setMutedIds((prev) => new Set([...prev, ...pending.map((a) => a.alertId)]))
+  const unmuteCurrent = () => setMutedIds((prev) => without(prev, pending.map((a) => a.alertId)))
+
   const alert = pending[0]
   if (!alert) return null
   // 경고가 바뀌면 key로 새로 마운트해서 이전 경고의 평면도·조치 선택이 남지 않게 한다
   return (
     <DangerAlert key={alert.alertId} alert={alert} moreCount={pending.length - 1}
-      area={areas.find((a) => a.areaId === alert.areaId)} nowMs={nowMs} onAcknowledge={onAcknowledge} />
+      area={areas.find((a) => a.areaId === alert.areaId)} nowMs={nowMs} onAcknowledge={acknowledge}
+      alarm={alarm} onMute={muteCurrent} onUnmute={unmuteCurrent} />
   )
+}
+
+function without(set: ReadonlySet<string>, ids: string[]): ReadonlySet<string> {
+  if (!ids.some((id) => set.has(id))) return set
+  const next = new Set(set)
+  for (const id of ids) next.delete(id)
+  return next
 }
 
 interface AlertProps {
@@ -38,9 +74,13 @@ interface AlertProps {
   area: AreaSummary | undefined
   nowMs: number
   onAcknowledge: Props['onAcknowledge']
+  // off면 지금 떠 있는 경고의 소리를 모두 끈 상태
+  alarm: AlarmState
+  onMute: () => void
+  onUnmute: () => void
 }
 
-function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProps) {
+function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMute, onUnmute }: AlertProps) {
   const [snapshot, setSnapshot] = useState<AreaSnapshot | null>(null)
   const [cameras, setCameras] = useState<Camera[]>([])
   const [busy, setBusy] = useState(false)
@@ -48,9 +88,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
   const [docked, setDocked] = useState(false)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const [failedSrc, setFailedSrc] = useState<string>()
-  // 확인 전까지 경고음을 반복한다. 접어 둔 상태에서도 울린다. 끄기는 이 경고에만 적용된다
-  const [muted, setMuted] = useState(false)
-  const alarm = useAlarm(true, muted)
+  const stage = stageOf(alert)
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -81,7 +119,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
   if (docked) {
     return (
       <aside className="danger-dock" role="alert" aria-label="확인 대기 중인 위험">
-        <span className="level-tag level-tag--danger">위험</span>
+        <span className={`level-tag level-tag--${stage.tag}`}>{stage.text}</span>
         <span className="grow">
           <b>{title}</b>
           <span className="muted small"> · {area?.name ?? alert.areaId}{moreCount > 0 ? ` 외 ${moreCount}건` : ''}</span>
@@ -109,6 +147,11 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
 
         <div className="danger-modal__body">
           <div>
+            <p className="stage-line">
+              <span className={`level-tag level-tag--${stage.tag}`}>지금 {stage.text}</span>
+              {stage.tag === 'warning' && <span className="muted small">위험에서 주의로 내려왔습니다. 확인 전까지 닫히지 않습니다</span>}
+              {stage.tag === 'ended' && <span className="muted small">상황은 끝났습니다. 아래 내용은 마지막 상태입니다</span>}
+            </p>
             <h2 id="danger-title">{title}</h2>
             <span className="muted">{KIND_TEXT[alert.kind]}</span>
             {snapshot && alertBasis(alert, snapshot.objects) && <span className="basis-tag">{alertBasis(alert, snapshot.objects)}</span>}
@@ -116,7 +159,8 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
           <dl className="stat-grid">
             <div><dt>거리</dt><dd className="mono danger-text">{alert.distanceM !== undefined ? `${alert.distanceM.toFixed(2)} m` : '—'}</dd></div>
             <div><dt>예상 접촉</dt><dd className="mono danger-text">{alert.ttcS !== undefined ? `${alert.ttcS.toFixed(1)} s` : '—'}</dd></div>
-            <div><dt>지속</dt><dd className="mono">{((nowMs - alert.startedAtMs) / 1000).toFixed(1)} s</dd></div>
+            {/* 끝난 경고는 끝난 시각에서 멈춘다. 끝난 시각을 모르면 시간 대신 종료됨 */}
+            <div><dt>{alert.active ? '지속' : '지속(종료)'}</dt><dd className="mono">{alert.active || alert.endedAtMs !== undefined ? `${(((alert.active ? nowMs : alert.endedAtMs!) - alert.startedAtMs) / 1000).toFixed(1)} s` : '종료됨'}</dd></div>
           </dl>
 
           <figure className="danger-modal__snapshot">
@@ -147,18 +191,19 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
             )}
           </figure>
 
-          <div className={`alarm-bar alarm-bar--${alarm}`} role="status">
+          {/* off: 지금 떠 있는 경고의 소리를 모두 끈 상태. 새 위험이 생기면 다시 울린다 */}
+          <div className={`alarm-bar alarm-bar--${alarm === 'off' ? 'muted' : alarm}`} role="status">
             {alarm === 'playing' && <>
               <span className="grow">경고음 재생 중 · 확인하면 멈춥니다</span>
-              <button type="button" className="btn" onClick={() => setMuted(true)}>이 경고 소리 끄기</button>
+              <button type="button" className="btn" onClick={onMute}>현재 경고 소리 끄기</button>
             </>}
             {alarm === 'blocked' && <>
               <span className="grow">브라우저가 경고음을 막았습니다</span>
               <button type="button" className="btn btn--danger" onClick={() => void enableAudio()}>경고음 켜기</button>
             </>}
-            {alarm === 'muted' && <>
-              <span className="grow">이 경고의 소리를 껐습니다</span>
-              <button type="button" className="btn" onClick={() => setMuted(false)}>다시 켜기</button>
+            {alarm === 'off' && <>
+              <span className="grow">현재 경고의 소리를 껐습니다 · 새 위험이 생기면 다시 울립니다</span>
+              <button type="button" className="btn" onClick={onUnmute}>다시 켜기</button>
             </>}
           </div>
 
@@ -173,7 +218,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
             ))}
           </div>
           <Link to={`/areas/${alert.areaId}`} className="btn" onClick={() => setDocked(true)}>확인하지 않고 구역으로 이동</Link>
-          <p className="muted small center">확인 시각과 조치가 기록에 남습니다 ·위험이 끝나도 확인 전까지 닫히지 않습니다</p>
+          <p className="muted small center">확인 시각과 조치가 기록에 남습니다 · 위험이 끝나도 확인 전까지 닫히지 않습니다</p>
         </div>
       </section>
     </div>
