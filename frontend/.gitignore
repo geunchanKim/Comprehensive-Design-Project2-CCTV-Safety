@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# 구역 선택용 카메라 사진은 저장소에 올리지 않는다. 보정 때와 같은 해상도·화각의 사진을 이 폴더에 직접 넣는다
+public/zone-select/*.jpg
