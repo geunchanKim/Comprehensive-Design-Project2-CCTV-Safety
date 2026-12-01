@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from io import BytesIO
 import secrets
 import socket
@@ -70,7 +70,7 @@ def test_startup_rejects_invalid_tokens(tokens, monkeypatch, mode):
 def test_health_and_empty_status(client, tokens):
     assert client.get("/health").json() == {"status": "ok"}
     assert client.get("/video/status", headers=tokens[1]).json() == {
-        "cameras": {cam: {"available": False, "age_ms": None} for cam in relay.CAMERAS}}
+        cam: {"live": False, "age_ms": None} for cam in relay.CAMERAS}
     assert client.get("/video/cam1.mjpg", headers=tokens[1]).status_code == 503
 
 
@@ -105,7 +105,7 @@ def test_reject_png_and_wrong_media_type(client, tokens):
 def test_size_boundary_and_chunked_bypass(client, tokens):
     data = jpeg(size=relay.MAX_BYTES)
     assert len(data) == 500_000
-    assert client.put("/video/cam1", headers=tokens[0], content=data).status_code == 200
+    assert client.put("/video/cam1", headers=tokens[0], content=data).status_code == 204
     assert client.put("/video/cam1", headers=tokens[0], content=data + b"x").status_code == 413
     assert client.put("/video/cam1", headers=tokens[0], content=iter([data, b"x"])).status_code == 413
     assert client.app.state.channels["cam1"].jpeg == data
@@ -115,9 +115,15 @@ def test_latest_only_and_camera_isolation(client, tokens):
     one, two = jpeg("red"), jpeg("blue")
     for data in (one, two):
         response = client.put("/video/cam1", headers=tokens[0], content=data)
-        assert response.json() == {"camera_id": "cam1", "status": "ok"}
+        assert response.status_code == 204
+        assert response.content == b""
     assert client.app.state.channels["cam1"].jpeg == two
     assert client.app.state.channels["cam2"].jpeg is None
+    status = client.get("/video/status", headers=tokens[1]).json()
+    assert set(status) == {"cam1", "cam2"}
+    assert status["cam1"]["live"] is True
+    assert isinstance(status["cam1"]["age_ms"], int)
+    assert status["cam2"] == {"live": False, "age_ms": None}
     assert client.get("/video/status", headers=tokens[1]).headers["cache-control"] == "no-store"
 
 
@@ -130,7 +136,7 @@ def test_idle_image_is_deleted_without_reads(client, tokens):
         time.sleep(0.01)
     assert channel.jpeg is None and channel.received is None and channel.expired.is_set()
     old_event = channel.expired
-    assert client.put("/video/cam1", headers=tokens[0], content=jpeg()).status_code == 200
+    assert client.put("/video/cam1", headers=tokens[0], content=jpeg()).status_code == 204
     assert old_event.is_set() and channel.expired is not old_event
 
 
@@ -146,7 +152,7 @@ def test_jpeg_decode_does_not_block_expiry(client, tokens, monkeypatch):
         original(data)
 
     monkeypatch.setattr(relay, "validate_jpeg", slow)
-    assert client.put("/video/cam2", headers=tokens[0], content=jpeg()).status_code == 200
+    assert client.put("/video/cam2", headers=tokens[0], content=jpeg()).status_code == 204
 
 
 @contextmanager
@@ -174,7 +180,7 @@ def server():
 def test_real_http_stream_expires_at_three_seconds_and_recovers(tokens):
     with server() as (url, app), httpx.Client(base_url=url, timeout=6) as client:
         data = jpeg()
-        assert client.put("/video/cam1", headers=tokens[0], content=data).status_code == 200
+        assert client.put("/video/cam1", headers=tokens[0], content=data).status_code == 204
         started = time.monotonic()
         with client.stream("GET", "/video/cam1.mjpg", headers=tokens[1]) as response:
             assert response.status_code == 200
@@ -186,7 +192,7 @@ def test_real_http_stream_expires_at_three_seconds_and_recovers(tokens):
         assert data in body and body.count(b"Content-Type: image/jpeg") == 1
         assert app.state.channels["cam1"].jpeg is None
         assert client.get("/video/cam1.mjpg", headers=tokens[1]).status_code == 503
-        assert client.put("/video/cam1", headers=tokens[0], content=data).status_code == 200
+        assert client.put("/video/cam1", headers=tokens[0], content=data).status_code == 204
 
 
 def test_backpressured_stream_is_cancelled_on_expiry():
@@ -215,4 +221,30 @@ def test_backpressured_stream_is_cancelled_on_expiry():
         channel.expire(time.monotonic())
         await asyncio.wait_for(task, 1)
         assert cancelled.is_set()
+        assert channel.viewers == 0
     asyncio.run(run())
+
+
+def test_real_http_viewer_limit_is_per_camera_and_disconnect_releases_slot(tokens):
+    with server() as (url, app), httpx.Client(base_url=url, timeout=2) as client, ExitStack() as streams:
+        for camera in relay.CAMERAS:
+            assert client.put(f"/video/{camera}", headers=tokens[0], content=jpeg()).status_code == 204
+        opened = []
+        for camera in relay.CAMERAS:
+            for _ in range(4):
+                response = streams.enter_context(client.stream("GET", f"/video/{camera}.mjpg", headers=tokens[1]))
+                assert response.status_code == 200
+                opened.append(response)
+            response = client.get(f"/video/{camera}.mjpg", headers=tokens[1])
+            assert response.status_code == 503
+            assert response.json() == {"detail": "viewer_limit_reached"}
+            assert response.headers["retry-after"] == "1"
+        opened[0].close()
+        deadline = time.monotonic() + 1
+        while app.state.channels["cam1"].viewers == 4 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert app.state.channels["cam1"].viewers == 3
+        assert app.state.channels["cam2"].viewers == 4
+        with client.stream("GET", "/video/cam1.mjpg", headers=tokens[1]) as response:
+            assert response.status_code == 200
+        assert client.get("/video/cam2.mjpg", headers=tokens[1]).status_code == 503

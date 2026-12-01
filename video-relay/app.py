@@ -9,11 +9,12 @@ import time
 import warnings
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from PIL import Image, UnidentifiedImageError
 
 MAX_BYTES = 500_000  # 500 KB, decimal
 TTL_SECONDS = 3.0
+MAX_VIEWERS = 4
 CAMERAS = ("cam1", "cam2")
 
 
@@ -38,6 +39,7 @@ class Channel:
     jpeg: bytes | None = None
     received: float | None = None
     seq: int = 0
+    viewers: int = 0
     changed: asyncio.Condition = field(default_factory=asyncio.Condition)
     expired: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -63,6 +65,7 @@ class ExpiringStream(StreamingResponse):
     def __init__(self, channel):
         self.channel = channel
         self.expired = channel.expired
+        channel.viewers += 1
         super().__init__(self.frames(), media_type="multipart/x-mixed-replace; boundary=frame",
                          headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
                                   "Connection": "close"})
@@ -113,8 +116,11 @@ class ExpiringStream(StreamingResponse):
         finally:
             for task in (stream, expiry):
                 task.cancel()
-            await asyncio.gather(stream, expiry, return_exceptions=True)
-            await self.body_iterator.aclose()
+            try:
+                await asyncio.gather(stream, expiry, return_exceptions=True)
+                await self.body_iterator.aclose()
+            finally:
+                self.channel.viewers -= 1
 
 
 def validate_jpeg(data):
@@ -190,12 +196,12 @@ def create_app():
         result = {}
         for camera, channel in request.app.state.channels.items():
             channel.expire(now)
-            result[camera] = {"available": channel.jpeg is not None,
+            result[camera] = {"live": channel.jpeg is not None,
                               "age_ms": round((now - channel.received) * 1000)
                               if channel.received is not None else None}
-        return JSONResponse({"cameras": result}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
-    @app.put("/video/{camera_id}")
+    @app.put("/video/{camera_id}", status_code=204, response_class=Response)
     async def upload(camera_id: str, request: Request):
         auth(request, "upload")
         channel = channel_for(request, camera_id)
@@ -224,7 +230,7 @@ def create_app():
         async with app.state.decode_lock:
             await asyncio.to_thread(validate_jpeg, data)
         await channel.publish(bytes(data))
-        return {"camera_id": camera_id, "status": "ok"}
+        return Response(status_code=204)
 
     @app.get("/video/{camera_id}.mjpg")
     async def video(camera_id: str, request: Request):
@@ -233,6 +239,9 @@ def create_app():
         channel.expire(time.monotonic())
         if channel.jpeg is None:
             raise HTTPException(503, "frame_unavailable", headers={"Retry-After": "1"})
+        # No await between checking and reserving: one event loop / worker.
+        if channel.viewers >= MAX_VIEWERS:
+            raise HTTPException(503, "viewer_limit_reached", headers={"Retry-After": "1"})
         return ExpiringStream(channel)
 
     app.state.decode_lock = asyncio.Lock()

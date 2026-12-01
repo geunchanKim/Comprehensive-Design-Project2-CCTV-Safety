@@ -36,12 +36,12 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8082 --workers 1 --no-access-l
 | API | 인증 | 성공 응답 |
 | --- | --- | --- |
 | `GET /health` | 없음 | `200 {"status":"ok"}` |
-| `PUT /video/{camera_id}` | 업로드 토큰 | `200 {"camera_id":"cam1","status":"ok"}` |
+| `PUT /video/{camera_id}` | 업로드 토큰 | `204` (?? ??) |
 | `GET /video/{camera_id}.mjpg` | 보기 토큰 | `200 multipart/x-mixed-replace; boundary=frame` |
 | `GET /video/status` | 보기 토큰 | 아래 JSON |
 
 ```json
-{"cameras":{"cam1":{"available":true,"age_ms":42},"cam2":{"available":false,"age_ms":null}}}
+{"cam1":{"live":true,"age_ms":84},"cam2":{"live":false,"age_ms":null}}
 ```
 
 인증은 `Authorization: Bearer <token>` 헤더만 사용한다. 업로드 토큰으로 보기·상태 조회를 할 수 없고 보기 토큰으로 업로드할 수 없다. query token, 쿠키, URL 내 비밀값 인증은 지원하지 않는다. `/health`는 영상·토큰·설정 값을 반환하지 않는다.
@@ -57,6 +57,7 @@ PUT 본문은 multipart가 아닌 JPEG 바이너리이며 `Content-Type: image/j
 | 413 | `image_too_large` | 500,000바이트 초과 |
 | 415 | `jpeg_required` | Content-Type이 image/jpeg가 아님 |
 | 422 | `invalid_jpeg` | 비 JPEG·손상·빈 이미지·픽셀 제한 초과 |
+| 503 | `viewer_limit_reached` | ?? ???? ?? ??? ?? 4? (`Retry-After: 1`) |
 | 503 | `frame_unavailable` | 새 이미지 없음·3초 만료 (`Retry-After: 1`) |
 
 오류 본문은 `{"detail":"..."}`이다. 스트림 시작 뒤 만료 시에는 이미 보낸 HTTP 200을 바꿀 수 없으므로 본문 전송을 끝내고 연결을 종료한다. 마지막 수신 시각은 monotonic clock으로 계산하며 25ms 간격으로 만료를 확인한다. 느린 시청자의 막힌 전송도 취소한다. 새 이미지가 들어와도 이전에 만료된 연결을 되살리지 않는다. 시청자는 503·연결 종료 후 지연을 두고 다시 연결한다.
