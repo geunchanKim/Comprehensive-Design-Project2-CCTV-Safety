@@ -1,6 +1,6 @@
 # 독립 영상 중계 서버
 
-기존 FastAPI 백엔드·DB와 연결하지 않는다. `cam1`, `cam2`의 최신 JPEG만 각각 메모리에 두고 MJPEG로 전달한다. 세션·탐지·위험구역·경고 저장은 기존 서버의 역할이다. 이 디렉터리는 #129 코드 없이 단독으로 실행된다. #129의 로컬 MJPEG를 읽어 PUT으로 전송하는 송신기는 엣지 담당과 연결한다.
+기존 FastAPI 백엔드·DB와 연결하지 않는다. `cam1`, `cam2`의 최신 JPEG만 각각 메모리에 두고 MJPEG로 전달한다. 세션·탐지·위험구역·경고 저장은 기존 서버의 역할이다. 이 디렉터리는 #129 코드 없이 단독으로 실행된다. 엣지 PUT 송신기는 별도 PR에서 제공하며, JPEG를 중계로 직접 전송한다. #129의 로컬 MJPEG 출력은 읽지 않는다.
 
 ## 실행
 
@@ -31,12 +31,12 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8082 --workers 1 --no-access-l
 
 ## API 계약
 
-별도 중계 상세 계획은 제공된 첨부와 PR 자료에서 찾지 못했다. 아래 응답·오류 계약과 **500KB=500,000바이트** 해석을 구현하고 테스트했다. 원 계획이 전달되면 대조한다.
+엣지 연동 계약에 맞춰 아래 API를 제공한다. 업로드 한도는 **500KB=500,000바이트**다.
 
 | API | 인증 | 성공 응답 |
 | --- | --- | --- |
 | `GET /health` | 없음 | `200 {"status":"ok"}` |
-| `PUT /video/{camera_id}` | 업로드 토큰 | `204` (?? ??) |
+| `PUT /video/{camera_id}` | 업로드 토큰 | `204` (본문 없음) |
 | `GET /video/{camera_id}.mjpg` | 보기 토큰 | `200 multipart/x-mixed-replace; boundary=frame` |
 | `GET /video/status` | 보기 토큰 | 아래 JSON |
 
@@ -57,14 +57,18 @@ PUT 본문은 multipart가 아닌 JPEG 바이너리이며 `Content-Type: image/j
 | 413 | `image_too_large` | 500,000바이트 초과 |
 | 415 | `jpeg_required` | Content-Type이 image/jpeg가 아님 |
 | 422 | `invalid_jpeg` | 비 JPEG·손상·빈 이미지·픽셀 제한 초과 |
-| 503 | `viewer_limit_reached` | ?? ???? ?? ??? ?? 4? (`Retry-After: 1`) |
+| 503 | `viewer_limit_reached` | 해당 카메라 시청 연결이 이미 4개 (`Retry-After: 1`) |
 | 503 | `frame_unavailable` | 새 이미지 없음·3초 만료 (`Retry-After: 1`) |
+
+Content-Type이 image/jpeg여도 실제 파일이 PNG 등 JPEG가 아니거나 손상되었다면 422 invalid_jpeg를 반환한다.
+
+카메라별 시청 연결은 최대 4개다. 5번째 연결은 503으로 거절하며, 화면 닫기·연결 끊김·영상 만료 시 자리를 반환한다. cam1과 cam2의 제한은 독립적이다.
 
 오류 본문은 `{"detail":"..."}`이다. 스트림 시작 뒤 만료 시에는 이미 보낸 HTTP 200을 바꿀 수 없으므로 본문 전송을 끝내고 연결을 종료한다. 마지막 수신 시각은 monotonic clock으로 계산하며 25ms 간격으로 만료를 확인한다. 느린 시청자의 막힌 전송도 취소한다. 새 이미지가 들어와도 이전에 만료된 연결을 되살리지 않는다. 시청자는 503·연결 종료 후 지연을 두고 다시 연결한다.
 
 ## 엣지·프론트·홈서버 연결
 
-흐름은 `엣지 JPEG → HTTPS PUT → 중계 메모리 → HTTPS MJPEG → 프론트`다. #129의 `cam1.mjpg`, `cam2.mjpg` 로컬 출력과 중계 주소 `/video/cam1.mjpg`, `/video/cam2.mjpg`를 구분한다. 중계 프로그램은 탐지와 경고를 처리하지 않는다.
+흐름은 `엣지 JPEG → HTTPS PUT → 중계 메모리 → HTTPS MJPEG → 프론트`다. 엣지는 `/video/cam1`, `/video/cam2`로 직접 PUT 전송한다. 프론트는 `/video/cam1.mjpg`, `/video/cam2.mjpg`를 시청한다. 중계 프로그램은 탐지와 경고를 처리하지 않는다.
 
 브라우저 `<img src>`는 임의 Authorization 헤더를 넣을 수 없다. **실제 보기 토큰을 VITE 환경변수나 URL에 넣으면 안 된다.** 성윤의 프론트 서버/BFF에서 사용자 접근을 확인하고 서버 환경의 보기 토큰을 헤더에 넣어 중계한다. 프론트의 same-origin 영상 주소는 그 프록시를 가리킨다. 이 프로그램에는 사용자 로그인·BFF가 포함되지 않는다. 익명 공개 프록시로 만들지 않는다.
 
@@ -81,6 +85,6 @@ python -m pip install -r video-relay/requirements-dev.txt
 python -m pytest video-relay/tests -q --confcutdir=video-relay/tests --rootdir=.
 ```
 
-토큰은 테스트마다 임의 생성한 임시 값만 사용하며 JPEG는 메모리에서 생성한다. 인증 분리·시작 실패·카메라 제한·실제 JPEG 디코딩·500,000바이트 경계·chunked 초과·최신 이미지 교체·카메라 분리·유휴 자동 삭제·디코딩 중 만료·실제 HTTP 3초 종료/복구·느린 전송 취소를 검증한다.
+토큰은 테스트마다 임의 생성한 임시 값만 사용하며 JPEG는 메모리에서 생성한다. 인증 분리·시작 실패·카메라 제한·실제 JPEG 디코딩·500,000바이트 경계·chunked 초과·최신 이미지 교체·카메라 분리·유휴 자동 삭제·디코딩 중 만료·실제 HTTP 3초 종료/복구·느린 전송 취소·카메라별 4개 시청 제한·연결 종료 후 자리 반환을 검증한다.
 
-이 PC에서는 Python 3.12 로컬 테스트를 실행했다. Docker CLI가 없어 이미지 빌드·컨테이너 실행은 미검증이다. 추가한 CI는 Python 3.11 테스트와 Docker 빌드를 실행한다. push 전이므로 CI 결과는 아직 없다. HTTPS·외부 프론트·홈서버 설치는 로컬 테스트 결과에 포함하지 않는다.
+이 PC에서는 Windows/Python 3.12 로컬 테스트를 실행했다. Docker 이미지 빌드는 PR의 Video relay CI에서 확인한다. CI는 Python 3.11 테스트와 Docker 빌드를 실행한다. HTTPS·외부 프론트·홈서버 설치는 로컬 테스트 결과에 포함하지 않는다.
