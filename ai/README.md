@@ -79,6 +79,7 @@ ai/
 │   ├── feet.py                발 위치: YOLO11n-pose 두 발목 중점 (신뢰도 낮으면 박스 하단)
 │   ├── ppe_judge.py           사람마다 안전모·조끼 판별 → 탐지에 helmet·vest (--ppe)
 │   ├── video_stream.py        관제 화면용 카메라 영상 (박스·번호, 카메라별 MJPEG, --video-port)
+│   ├── video_push.py          같은 영상을 중계 서버로 보내기 (기본은 전체 흐리게, --relay-url)
 │   ├── bundle.py              서버로 보낼 탐지 묶음 만들기
 │   ├── camera_source.py       RTSP·웹캠·영상 입력
 │   ├── unity_reader.py        Unity·녹화 폴더 읽기 → 탐지 → 서버 전송
@@ -158,6 +159,27 @@ python eval/timing_summary.py runs/edge/<session_id> [runs/edge/<다른 세션> 
 - 같은 session_id 기록 폴더가 이미 있으면 시작하지 않는다. 다시 잴 때는 버전을 올린다 (예: v7)
 - "엣지 전체"(`age_ms`)는 프레임을 받은 뒤 전송 큐에 넣기까지, "서버 왕복"(`rtt_ms`)은 요청을 보낸 뒤 응답을 받기까지다. 둘 다 카메라 촬영부터 화면 표시까지의 전체 지연이 아니다
 - 상태·실패 건수는 예열 짝까지 모두 세고, 시간 통계만 앞 5짝을 뺀다
+
+## 중계 서버로 영상 보내기
+
+관제 화면이 다른 네트워크에 있을 때, 박스를 그린 카메라 영상을 중계 서버로 보낸다. **기본은 꺼져 있고**, 탐지 결과는 지금처럼 탐지 서버로 따로 보낸다.
+
+```bash
+# 1. 업로드용 토큰 넣기 (입력해도 화면과 명령 기록에 남지 않음)
+read -rs VIDEO_UPLOAD_TOKEN && export VIDEO_UPLOAD_TOKEN
+
+# 2. 녹화를 새 세션으로 재생하면서 영상 보내기
+python tools/demo_replay.py s20/t2 --relay-url https://cctv.example.com
+
+# 3. 끝나면 토큰 지우기
+unset VIDEO_UPLOAD_TOKEN
+```
+
+- 실제 카메라는 `edge/realtime.py`의 `--send`에 `--relay-url`을 함께 준다
+- **기본은 화면 전체를 흐리게** 하고 박스와 번호만 선명하게 그린다. `--relay-clear`를 주면 얼굴이 보이는 영상을 보내므로, HTTPS와 업로드·보기 인증을 확인하고 팀원이 모두 동의한 뒤에만 쓴다
+- `http://`는 이 노트북(localhost)에서 테스트할 때만 쓸 수 있다. 토큰은 주소나 명령에 넣지 않는다
+- 중계 서버가 느리거나 꺼져도 탐지 전송은 계속하고, 영상은 최신 프레임부터 다시 보낸다. 상태가 바뀌면 `[영상 중계]`로 출력한다
+- 카메라 주소가 세션마다 같으므로 **한 번에 엣지 한 대만** 보낸다
 
 ## 규칙
 
