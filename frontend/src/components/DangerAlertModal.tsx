@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { dataSource } from '../api/source'
 import type { Alert, AreaSnapshot, AreaSummary, Camera, TrackedObject } from '../api/types'
+import { enableAudio, useAlarm } from '../lib/alarm'
 import { alertBasis, alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
 import FloorPlan from './FloorPlan'
 
@@ -11,9 +12,6 @@ const ACTIONS: [string | null, string][] = [
   ['false-positive', '오탐'],
   [null, '확인만'],
 ]
-
-// 미확인 위험이 이 시간 넘게 남아 있으면 안전관리자에게 상위 알림 (백엔드 구현 예정)
-const ESCALATE_AFTER_MS = 30_000
 
 interface Props {
   alerts: Alert[]
@@ -50,6 +48,9 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
   const [docked, setDocked] = useState(false)
   const confirmRef = useRef<HTMLButtonElement>(null)
   const [failedSrc, setFailedSrc] = useState<string>()
+  // 확인 전까지 경고음을 반복한다. 접어 둔 상태에서도 울린다. 끄기는 이 경고에만 적용된다
+  const [muted, setMuted] = useState(false)
+  const alarm = useAlarm(true, muted)
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -59,7 +60,6 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
     return () => ctrl.abort()
   }, [alert.areaId])
 
-  const remainingS = Math.ceil((ESCALATE_AFTER_MS - (nowMs - alert.startedAtMs)) / 1000)
   const title = snapshot ? alertTitle(alert, snapshot.objects, snapshot.config.zones, snapshot.classes) : KIND_TEXT[alert.kind]
   // 위험에 걸린 객체가 보이는 카메라의 실시간 영상을 보여준다. 영상이 없거나 실패하면 평면도로 대신한다
   const involved = snapshot
@@ -86,6 +86,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
           <b>{title}</b>
           <span className="muted small"> · {area?.name ?? alert.areaId}{moreCount > 0 ? ` 외 ${moreCount}건` : ''}</span>
         </span>
+        {alarm === 'blocked' && <button type="button" className="btn" onClick={() => void enableAudio()}>경고음 켜기</button>}
         <button type="button" className="btn" onClick={() => setDocked(false)}>자세히</button>
         <button type="button" className="btn btn--danger" onClick={() => confirm(null)} disabled={busy}>확인</button>
       </aside>
@@ -146,11 +147,20 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
             )}
           </figure>
 
-          <p className="escalation">
-            {remainingS > 0
-              ? <>경고음 재생 중 · <b className="mono">{remainingS}초</b> 안에 확인하지 않으면 안전관리자에게 알림</>
-              : <>안전관리자에게 알림을 보냈습니다</>}
-          </p>
+          <div className={`alarm-bar alarm-bar--${alarm}`} role="status">
+            {alarm === 'playing' && <>
+              <span className="grow">경고음 재생 중 · 확인하면 멈춥니다</span>
+              <button type="button" className="btn" onClick={() => setMuted(true)}>이 경고 소리 끄기</button>
+            </>}
+            {alarm === 'blocked' && <>
+              <span className="grow">브라우저가 경고음을 막았습니다</span>
+              <button type="button" className="btn btn--danger" onClick={() => void enableAudio()}>경고음 켜기</button>
+            </>}
+            {alarm === 'muted' && <>
+              <span className="grow">이 경고의 소리를 껐습니다</span>
+              <button type="button" className="btn" onClick={() => setMuted(false)}>다시 켜기</button>
+            </>}
+          </div>
 
           {/* 위급할 때 한 번에 누를 수 있게 조치마다 큰 버튼. 누르면 그 조치로 확인된다.
               처음 초점은 "확인만"에 둬서 Enter를 잘못 눌러도 엉뚱한 조치가 기록되지 않게 한다 */}
@@ -163,7 +173,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge }: AlertProp
             ))}
           </div>
           <Link to={`/areas/${alert.areaId}`} className="btn" onClick={() => setDocked(true)}>확인하지 않고 구역으로 이동</Link>
-          <p className="muted small center">확인한 사람과 시각이 이벤트 기록에 남습니다 · 위험이 끝나도 확인 전까지 닫히지 않습니다</p>
+          <p className="muted small center">확인 시각과 조치가 기록에 남습니다 ·위험이 끝나도 확인 전까지 닫히지 않습니다</p>
         </div>
       </section>
     </div>
