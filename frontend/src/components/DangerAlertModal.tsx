@@ -21,18 +21,10 @@ interface Props {
   onAcknowledge: (alertId: string, action: string | null) => Promise<void>
 }
 
-// 위험까지 간 경고는 주의로 내려가거나 끝나도 확인 전까지 팝업을 유지한다
-const needsConfirm = (a: Alert) => (a.level === 'danger' || a.reachedDanger) && !a.acknowledged
+// 지금 위험 단계이고 확인 전인 경고만 팝업에 띄운다. 주의로 내려가거나 끝나면 바로 닫힌다
+const needsConfirm = (a: Alert) => a.active && a.level === 'danger' && !a.acknowledged
 
-// 지금 상황. 끝난 위험을 현재 상황으로 착각하지 않게 팝업에 함께 보여 준다
-const STAGE = {
-  danger: { text: '위험', tag: 'danger' },
-  warning: { text: '주의', tag: 'warning' },
-  ended: { text: '종료됨', tag: 'ended' },
-} as const
-const stageOf = (a: Alert) => STAGE[!a.active ? 'ended' : a.level]
-
-// 위험 발생 시 모든 화면 위에 뜨고, 확인해야만 닫힌다. 위험까지 가지 않은 주의는 여기 뜨지 않는다.
+// 위험 발생 시 모든 화면 위에 뜨고, 확인하거나 위험 조건이 풀리면 닫힌다. 주의는 여기 뜨지 않는다.
 // 경고음도 여기서 관리한다. 팝업은 가장 오래된 경고 하나만 보여 주지만, 소리는 미확인 위험 전체를 기준으로 한다
 export default function DangerAlertModal({ alerts, areas, nowMs, onAcknowledge }: Props) {
   const pending = alerts.filter(needsConfirm).sort((a, b) => a.startedAtMs - b.startedAtMs)
@@ -41,10 +33,9 @@ export default function DangerAlertModal({ alerts, areas, nowMs, onAcknowledge }
   const ringing = pending.some((a) => !mutedIds.has(a.alertId))
   const alarm = useAlarm(ringing)
 
-  // 확인된 경고는 새 목록을 받은 뒤 끈 목록에서 뺀다(이 화면·다른 화면 모두). 같은 ID가 다시 위험해지면 또 울려야 한다.
-  // 확인 직후 바로 빼면 새 목록이 오기 전 한순간 미확인·소리 켬 상태가 되어 경고음이 한 번 난다
-  const acked = alerts.filter((a) => a.acknowledged && mutedIds.has(a.alertId)).map((a) => a.alertId)
-  if (acked.length > 0) setMutedIds(without(mutedIds, acked))
+  // 팝업에서 빠진 경고(확인·해제)는 끈 목록에서도 뺀다. 같은 ID가 다시 위험해지면 또 울려야 한다
+  const gone = [...mutedIds].filter((id) => !pending.some((a) => a.alertId === id))
+  if (gone.length > 0) setMutedIds(without(mutedIds, gone))
 
   const muteCurrent = () => setMutedIds((prev) => new Set([...prev, ...pending.map((a) => a.alertId)]))
   const unmuteCurrent = () => setMutedIds((prev) => without(prev, pending.map((a) => a.alertId)))
@@ -82,10 +73,9 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
   const [snapshot, setSnapshot] = useState<AreaSnapshot | null>(null)
   const [cameras, setCameras] = useState<Camera[]>([])
   const [busy, setBusy] = useState(false)
-  // 구역으로 이동하면 팝업을 오른쪽 아래로 접는다. 확인 전까지는 사라지지 않는다
+  // 구역으로 이동하면 팝업을 오른쪽 아래로 접는다. 확인하거나 위험이 풀리기 전까지 남는다
   const [docked, setDocked] = useState(false)
   const confirmRef = useRef<HTMLButtonElement>(null)
-  const stage = stageOf(alert)
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -117,7 +107,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
   if (docked) {
     return (
       <aside className="danger-dock" role="alert" aria-label="확인 대기 중인 위험">
-        <span className={`level-tag level-tag--${stage.tag}`}>{stage.text}</span>
+        <span className="level-tag level-tag--danger">위험</span>
         <span className="grow">
           <b>{title}</b>
           <span className="muted small"> · {area?.name ?? alert.areaId}{moreCount > 0 ? ` 외 ${moreCount}건` : ''}</span>
@@ -146,9 +136,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
         <div className="danger-modal__body">
           <div>
             <p className="stage-line">
-              <span className={`level-tag level-tag--${stage.tag}`}>지금 {stage.text}</span>
-              {stage.tag === 'warning' && <span className="muted small">위험에서 주의로 내려왔습니다. 확인 전까지 닫히지 않습니다</span>}
-              {stage.tag === 'ended' && <span className="muted small">상황은 끝났습니다. 아래 거리는 마지막으로 측정한 값입니다</span>}
+              <span className="level-tag level-tag--danger">지금 위험</span>
             </p>
             <h2 id="danger-title">{title}</h2>
             <span className="muted">{KIND_TEXT[alert.kind]}</span>
@@ -157,8 +145,7 @@ function DangerAlert({ alert, moreCount, area, nowMs, onAcknowledge, alarm, onMu
           <dl className="stat-grid">
             <div><dt>거리</dt><dd className="mono danger-text">{alert.distanceM !== undefined ? `${alert.distanceM.toFixed(2)} m` : '—'}</dd></div>
             <div><dt>예상 접촉</dt><dd className="mono danger-text">{alert.ttcS !== undefined ? `${alert.ttcS.toFixed(1)} s` : '—'}</dd></div>
-            {/* 끝난 경고는 끝난 시각에서 멈춘다. 끝난 시각을 모르면 시간 대신 종료됨 */}
-            <div><dt>{alert.active ? '지속' : '지속(종료)'}</dt><dd className="mono">{alert.active || alert.endedAtMs !== undefined ? `${(((alert.active ? nowMs : alert.endedAtMs!) - alert.startedAtMs) / 1000).toFixed(1)} s` : '종료됨'}</dd></div>
+            <div><dt>지속</dt><dd className="mono">{((nowMs - alert.startedAtMs) / 1000).toFixed(1)} s</dd></div>
           </dl>
 
           <figure className="danger-modal__snapshot">
