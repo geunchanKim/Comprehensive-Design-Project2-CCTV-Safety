@@ -2,9 +2,14 @@
 
 FastAPI의 `/docs`에서 동일한 명세를 대화형으로 확인할 수 있다. 서버 시작 전 `alembic upgrade head`로 테이블을 생성한다.
 
+구역 설정 사진의 바닥 변환은 [`GET /dashboard/floor-mapping`](specs/floor-mapping.md)으로
+세션·프로필별 DB 보정값을 조회한다. 기존 바닥 좌표 구역 저장 형식은 유지한다.
+
 ## 세션 규칙
 
 ### 실측 이후 합의한 서버 기본값
+
+2026-12-01 시연 예외: 격리 서버 `32132`의 `infra/docker-compose.demo.yaml`만 `ANKLE_FOOT_Z_MAX=0.22m`로 시험 적용했다. Python·운영 서버 `32130`의 기본값 `0.15m`와 `FLOOR_TRACK_GATE_M=0.8m`는 유지한다. 시연 영상은 모두 같은 설정에서 새 세션으로 촬영하며, 기존 `0.15m` 결과와 혼합하거나 이 조정 결과를 발표 성능으로 사용하지 않는다.
 
 2026-10-31 공유 실측 기준이다. 서버 환경변수 override가 우선하며 Python·Compose·`infra/.env.example`을 함께 확인한다. 기존 서버 `.env`의 명시값은 이 표 수정만으로 바뀌지 않는다.
 
@@ -97,6 +102,8 @@ FastAPI의 `/docs`에서 동일한 명세를 대화형으로 확인할 수 있�
 
 각 단계는 에피폴라 오차, 삼각측량 높이, 두 카메라 앞쪽 여부를 헝가리안 알고리즘 실행 전에 검사한다. 기본 에피폴라 허용 오차는 50px이며 `MAX_EPIPOLAR_ERROR_PX`로 바꿀 수 있다. 연결된 로컬 track 쌍에는 세션 범위의 전역 `object_id`가 부여된다.
 
+같은 번호 짝의 클래스가 바뀌면 기존 `track_links` 행을 새 클래스의 별도 객체로 전환하며, 과거 탐지와 객체 정보는 보존한다. DB 스키마 변경은 필요하지 않다. 이전 클래스로 돌아와도 번호 짝의 연결은 새 객체로 분리하지만, 바닥 추적이 켜진 사람의 최종 ID는 기존대로 위치 기반 추적에서 결정한다. 저장 중 무결성 오류가 발생하면 `detection_integrity_error` 로그에 세션·묶음·실험 조건과 DB 제약 이름(PostgreSQL) 또는 테이블·열 오류(SQLite)를 기록한다.
+
 `algorithm=improved`는 각 카메라 광선과 기준 평면의 교점을 구하고 두 교점의 XY 거리로 헝가리안 매칭한다. `baseline`은 에피폴라 매칭을 사용한다. 발목은 `Z=0.08m`(`GROUND_ANKLE_Z_M`), bbox는 `Z=0m` 평면을 사용하며 기본 거리 기준은 `MAX_GROUND_DISTANCE_M=1.5`이다. 0.08m는 실측 2x2 데이터(107명)에서 같은 사람의 두 교점이 가장 가까워지는 높이로, 삼각측량한 발목 높이 중앙값(0.073m)과도 일치한다. 1.5m는 정답 쌍의 최대 교점 거리(1.40m)를 포함하는 최소값(0.5m 단위)이다. 이전 기본값 2.0m는 S4 자동 실험에서 1.0m보다 놓침이 적어 정했던 값이다(정상 추적 95.4%, 놓침 4.6%, ID 변경 1회). 응답의 `matching_method`와 `ground_distance_m`으로 실제 적용 방식을 확인할 수 있다.
 
 `improved`에 켤 기능은 `IMPROVED_FEATURES`(기능 글자, 배포 기본값 `cdfg` = 바닥추적 + 한 카메라 보완 + 경고 유지 + 바닥 짝짓기)로 정한다. Unity 기능별 실험(2026-10-13)에서 효과가 확인된 것만 넣었고, `e`(시간차 보정)는 교차 구간 ID 바뀜이 늘어 빠졌다. `IMPROVED_FEATURES`를 비우면 아래 예전 방식(`ENABLE_*`)을 쓴다.
@@ -106,6 +113,8 @@ FastAPI의 `/docs`에서 동일한 명세를 대화형으로 확인할 수 있�
 트랙 쌍 유지는 `improved`에서 기본 활성화되며 `ENABLE_TRACK_PAIR_HOLD=false`로 이것만 끌 수 있다. 기존 카메라 간 트랙 쌍을 우선 유지하고, 새 상대의 비용이 기존 상대의 `TRACK_PAIR_IMPROVEMENT_RATIO` 배 이하인 상태가 `TRACK_PAIR_CONFIRM_FRAMES`번 연속되어야 교체를 허용한다. 기본값은 각각 `0.9`, `3`이다. 현재 상대와 도전자 연속 횟수는 `track_pair_states`에 저장된다.
 
 세션이 처음 처리될 때 모든 실험 설정을 조건별 `session_settings`에 저장한다. `algorithm=baseline`은 epipolar, `algorithm=improved`는 ground-plane 매칭이다. `POST /sessions/{session_id}/recompute?profile=precise&algorithm=improved`는 최초 `basic + baseline` 요청의 원본 frame·bbox·foot을 대상 조건으로 다시 계산한다. 대상 조건의 기존 결과와 추적 상태는 교체된다.
+
+재계산은 대상 결과 삭제, 전체 원본 재처리, 추적·PPE 상태 및 대시보드·경고 갱신을 하나의 트랜잭션으로 처리한다. 모든 묶음이 성공해야 한 번 커밋하며, 중간 처리나 최종 커밋이 실패하면 기존 결과를 복원한다. 일반 `/detections`의 묶음별 커밋은 유지한다. 재현 결과와 트랜잭션의 한계는 [재계산 개선 보고서](recompute-atomicity-improvement.md)를 참고한다.
 
 `GET /health`의 `algorithms.baseline`과 `algorithms.improved`에서 각 알고리즘에 실제 적용되는 매칭, 칼만 필터, 트랙 쌍 유지, 발목 페어링 설정을 확인할 수 있다.
 
@@ -118,6 +127,10 @@ POST /sessions/{session_id}/recompute?profile=precise&algorithm=improved
 ```
 
 `GET /sessions/{session_id}/results.csv?profile=precise&algorithm=improved`로 조건별 결과를 받는다.
+
+캘리브레이션 직접 등록과 solve-pnp 입력의 K는 양수 fx/fy와 마지막 행 `[0, 0, 1]`을 갖는 상삼각 pinhole 행렬이어야 한다. K·왜곡 계수·외부 파라미터는 유한값이어야 하며, 잘못된 요청은 기존 카메라 설정을 변경하기 전에 422로 거절한다. 비유한 입력이 포함된 검증 오류도 JSON-safe 422로 반환한다.
+
+CSV 내보내기는 DB에서 `(bundle_id, object_id)`별 첫 관측을 선택하고 500행씩 읽는다. 위치 행의 대표 관측·정렬과 위험 행·설정 열을 유지한다. CSV 버퍼가 1MiB를 넘으면 서버 임시 파일로 전환하고, DB 조회가 끝난 뒤 청크로 전송한다. 다운로드 중 DB 커서를 유지하지 않으며 임시 파일은 전송 종료 시 닫는다. 큰 내보내기는 OS 임시 디스크 공간이 필요하다. 측정 조건과 재현 명령은 [개선 보고서](results-export-improvement.md)를 참고한다.
 
 기능별 효과를 따로 재려면 `algorithm`에 기능 조합을 넣는다. `f-` 뒤에 기능 글자를 알파벳 순서로, 중복 없이 붙인다.
 
@@ -176,3 +189,36 @@ POST /sessions/{session_id}/recompute?profile=precise&algorithm=improved
 ```
 
 같은 `(session_id, frame)`의 정답을 다시 전송하면 HTTP 409를 반환한다.
+
+
+## Live algorithm and alert continuity (#105)
+
+See [configuration, alert lifecycle and position source](specs/live-alert-continuity.md).
+
+## Chair position provenance
+
+C/f-cd retains missing chairs for CHAIR_HOLD_MS (default 3000ms, range 0..10000; 0 disables) before risk calculation. Held positions have `position_source=held`, `position_observed_at_ms` and empty camera_tracks/observations. See [live alert continuity](specs/live-alert-continuity.md) for lifetime, CSV behavior and replay checks.
+
+## 충돌 판정 대상 설정
+
+`COLLISION_PERSON_PERSON`과 `COLLISION_PERSON_OBJECT`는 각각 사람–사람,
+사람–물체 판정을 제어한다. 두 기본값은 `true`이며 기존 동작을 유지한다.
+사람–물체만 계산하려면 `ENABLE_RISK_ANALYSIS=true`,
+`COLLISION_PERSON_PERSON=false`, `COLLISION_PERSON_OBJECT=true`로 실행한다.
+물체–물체 판정은 지원하지 않는다. 전체 위험 분석 기본값은 계속 `false`다.
+
+F만 켠 경로에서는 전체 위험 분석을 끈 경우 기존처럼 사람–사람만 계산하며,
+이때도 `COLLISION_PERSON_PERSON=false`가 우선한다. 두 종류를 모두 끄면
+snapshot의 `collision_evaluated=false`다. 구역·보호구 판정은 독립적이다.
+`/health`의 `live_settings`와 탐지 결과의 `settings`에 두 설정을 노출한다.
+환경변수 변경은 재시작 후 적용하며 새 세션으로 재생한다. 기존 조건의 저장된
+설정과 다르면 기존 설정 일관성 검사에서 충돌할 수 있다.
+
+두 설정 키가 추가되기 전에 처리한 세션은 저장된 `session_settings`에
+`collision_person_person`과 `collision_person_object`가 없을 수 있다.
+이 경우 같은 조건으로 `/detections`를 이어 보내거나
+`POST /sessions/{session_id}/recompute?profile=...&algorithm=...`로
+이미 설정이 저장된 조건을 재계산하면 HTTP 409를 반환한다.
+누락된 키를 자동으로 `true`로 보정하지 않는다. 대상 조건의 설정이 아직
+저장되지 않았다면 이 설정 충돌은 발생하지 않으며, 다른 검증을 통과하면
+재계산할 수 있다. 시연은 새 세션을 사용하고 이전 조건을 덮어쓰지 않는다.

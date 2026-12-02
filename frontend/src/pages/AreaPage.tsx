@@ -1,17 +1,17 @@
 import { Fragment, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { dataSource } from '../api/source'
-import type { AreaSnapshot, Camera, ClassInfo, VestState, ZoneState } from '../api/types'
+import type { AreaSnapshot, Camera, ClassInfo, ZoneState } from '../api/types'
 import AlertCard from '../components/AlertCard'
+import CameraFeed from '../components/CameraFeed'
 import { useShell } from '../hooks/useShell'
 import FloorPlan, { type FloorPlanLayers } from '../components/FloorPlan'
 import { usePolling } from '../hooks/usePolling'
-import { alertTitle, formatClock, objectName } from '../lib/safety'
+import { alertBasis, alertTitle, formatClock, objectName, PPE_ITEMS, PPE_STATUS_TEXT, ppeStatus } from '../lib/safety'
 
 const LAYER_LABELS: [keyof FloorPlanLayers, string][] = [['trail', '이동 궤적'], ['fov', '카메라 시야'], ['zones', '구역']]
-const VEST_TEXT: Record<VestState['status'], string> = { wearing: '착용', not_wearing: '미착용', unknown: '미판단' }
 const ZONE_TEXT: Record<ZoneState['status'], string> = { outside: '밖', warning: '접근', intrusion: '진입', unknown: '미판단' }
-const EVALUATED_TEXT = { collision: '충돌', zone: '위험 구역', vest: '안전조끼' }
+const EVALUATED_TEXT = { collision: '충돌', zone: '위험 구역', vest: '안전조끼', helmet: '안전모' }
 
 // 구역이 바뀌면 key로 다시 마운트해서 이전 구역 데이터가 남지 않게 한다
 export default function AreaPage() {
@@ -47,6 +47,22 @@ function AreaView({ areaId }: { areaId: string }) {
   const titleOf = (a: AreaSnapshot['alerts'][number]) => alertTitle(a, objects, config.zones, classes)
   const sorted = [...alerts].sort((a, b) => (a.level === b.level ? a.startedAtMs - b.startedAtMs : a.level === 'danger' ? -1 : 1))
   const danger = sorted.find((a) => a.level === 'danger')
+  const warningCount = alerts.filter((a) => a.level === 'warning').length
+  const dangerCount = alerts.filter((a) => a.level === 'danger').length
+  // 경고에 걸린 객체가 각 카메라 영상 속 몇 번인지. 카메라 칸 강조에 쓴다 (위험이 먼저 정렬돼 있다)
+  const cameraAlerts = new Map<string, { level: 'warning' | 'danger'; labels: string[] }>()
+  for (const a of sorted) {
+    for (const o of objects.filter((x) => x.objectId === a.object1Id || x.objectId === a.object2Id)) {
+      for (const [cam, track] of Object.entries(o.cameraTracks)) {
+        const entry = cameraAlerts.get(cam) ?? { level: a.level, labels: [] }
+        // 위험이 있는 카메라에는 위험 객체만 적는다
+        if (entry.level !== a.level) continue
+        const label = `${objectName(o, classes)} = 영상 #${track}`
+        if (!entry.labels.includes(label)) entry.labels.push(label)
+        cameraAlerts.set(cam, entry)
+      }
+    }
+  }
   const people = objects.filter((o) => o.cls === 'person')
   const others = objects.filter((o) => o.cls !== 'person')
   const selected = objects.find((o) => o.objectId === (selectedId ?? people[0]?.objectId))
@@ -57,20 +73,15 @@ function AreaView({ areaId }: { areaId: string }) {
   }
 
   return (
-    <div className="page">
+    <div className="page page--fit">
       <header className="topbar">
         <div className="grow">
           <nav aria-label="경로" className="muted small"><Link to="/">전체 현황</Link> › 구역 {areaId}</nav>
           <h1>{config.name}</h1>
         </div>
         <div className="chip-row">
-          <CameraChips cameras={cameras} />
-          {stale && <span className="chip warning-text">갱신 지연 {((nowMs - capturedAtMs) / 1000).toFixed(0)}초</span>}
-          {notEvaluated.length > 0 && (
-            <span className="chip muted" title="판단이 꺼져 있어 경고가 없어도 안전하다는 뜻이 아닙니다">
-              미판단: {notEvaluated.map((k) => EVALUATED_TEXT[k]).join(' · ')}
-            </span>
-          )}
+          <TrustStatus cameras={cameras} areaOffline={summary?.status === 'offline'} staleS={stale ? (nowMs - capturedAtMs) / 1000 : null}
+            notEvaluated={notEvaluated.map((k) => EVALUATED_TEXT[k])} />
           <span className="mono clock">{formatClock(nowMs)}</span>
         </div>
       </header>
@@ -94,12 +105,19 @@ function AreaView({ areaId }: { areaId: string }) {
           <span className="kpi__value mono">{others.length}<small> 개</small></span>
           <span className="muted small">{countByClass(others.map((o) => o.cls), classes)}</span>
         </div>
-        <div className="kpi"><span className="muted small">주의</span><span className="kpi__value mono warning-text">{alerts.filter((a) => a.level === 'warning').length}</span></div>
-        <div className="kpi kpi--danger"><span className="muted small">위험</span><span className="kpi__value mono danger-text">{alerts.filter((a) => a.level === 'danger').length}</span></div>
+        <div className="kpi"><span className="muted small">주의</span><span className={`kpi__value mono${warningCount > 0 ? ' warning-text' : ''}`}>{warningCount}</span></div>
+        <div className={`kpi${dangerCount > 0 ? ' kpi--danger' : ''}`}><span className="muted small">위험</span><span className={`kpi__value mono${dangerCount > 0 ? ' danger-text' : ''}`}>{dangerCount}</span></div>
       </section>
 
-      <div className="content-row">
-        <section className="card grow-wide" aria-label="평면도">
+      {/* 왼쪽 카메라 영상 / 가운데 평면도 / 오른쪽 경고. 좁은 화면에서는 위아래로 쌓인다 */}
+      <div className="area-layout">
+        <section className="camera-column" aria-label="카메라 영상">
+          {cameras.length === 0
+            ? <p className="card muted small">{cameraPoll.state === 'loading' ? '카메라 정보를 불러오는 중…' : '카메라 정보가 없습니다.'}</p>
+            : cameras.map((c) => <CameraFeed key={c.cameraId} camera={c} alert={cameraAlerts.get(c.cameraId)} />)}
+        </section>
+
+        <section className="card floor-plan-card" aria-label="평면도">
           <div className="card__head">
             <h2 className="grow">구역 평면도 <span className="muted mono small">{(config.bounds.xMax - config.bounds.xMin).toFixed(1)} × {(config.bounds.yMax - config.bounds.yMin).toFixed(1)} m</span></h2>
             {LAYER_LABELS.map(([key, text]) => (
@@ -108,16 +126,16 @@ function AreaView({ areaId }: { areaId: string }) {
             ))}
           </div>
           <FloorPlan label={`${config.name} 평면도`} config={config} cameras={cameras} classes={classes} objects={objects}
-            alerts={alerts} layers={layers} selectedId={selected?.objectId ?? null} onSelect={setSelectedId} />
+            alerts={alerts} layers={layers} selectedId={selected?.objectId ?? null} onSelect={setSelectedId} stale={stale} />
           <Legend classes={classes} />
         </section>
 
         <aside className="side-panel">
-          <section className="card" aria-label="이 구역 경고">
+          <section className="card alert-list-card" aria-label="이 구역 경고">
             <h2>이 구역 경고 <span className="muted mono">{alerts.length}</span></h2>
             {sorted.length === 0 && <p className="muted small">진행 중인 경고가 없습니다.</p>}
             {sorted.map((a) => (
-              <AlertCard key={a.alertId} alert={a} title={titleOf(a)} nowMs={nowMs}
+              <AlertCard key={a.alertId} alert={a} title={titleOf(a)} nowMs={nowMs} basis={alertBasis(a, objects)}
                 onLocate={a.object1Id !== undefined ? () => setSelectedId(a.object1Id ?? null) : undefined}
                 onAcknowledge={() => ack(a.alertId)} />
             ))}
@@ -131,18 +149,27 @@ function AreaView({ areaId }: { areaId: string }) {
                 <dt>속도</dt><dd className="mono">{selected.velocity ? `${Math.hypot(selected.velocity.x, selected.velocity.y).toFixed(2)} m/s` : '—'}</dd>
                 <dt>카메라 track</dt>
                 <dd className="mono">
-                  {Object.entries(selected.cameraTracks).map(([cam, track]) => `${cam} #${track}`).join(' · ')}
-                  {Object.keys(selected.cameraTracks).length < 2 && ' (한 카메라)'}
+                  {selected.positionSource === 'held'
+                    ? <span className="muted">마지막 위치 (지금 안 보임)</span>
+                    : <>
+                        {Object.entries(selected.cameraTracks).map(([cam, track]) => `${cam} #${track}`).join(' · ')}
+                        {selected.positionSource === 'single_camera' && ' (한 카메라)'}
+                      </>}
                 </dd>
-                {selected.cls === 'person' && (
-                  <>
-                    <dt>안전조끼</dt>
-                    <dd>
-                      {evaluated.vest ? VEST_TEXT[selected.vest.status] : '미판단'}
-                      {evaluated.vest && selected.vest.confidence !== null && <span className="muted mono small"> {Math.round(selected.vest.confidence * 100)}%</span>}
-                    </dd>
-                  </>
-                )}
+                {/* 보호구는 evaluated가 아니라 사람별 status로 판단한다. 오래된 snapshot은 미판단 */}
+                {selected.cls === 'person' && PPE_ITEMS.map(([key, name]) => {
+                  const status = ppeStatus(selected[key], stale)
+                  const confidence = selected[key].confidence
+                  return (
+                    <Fragment key={key}>
+                      <dt>{name}</dt>
+                      <dd className={status === 'not_wearing' ? 'warning-text' : status === 'unknown' ? 'muted' : undefined}>
+                        {PPE_STATUS_TEXT[status]}
+                        {status !== 'unknown' && confidence !== null && <span className="muted mono small"> {Math.round(confidence * 100)}%</span>}
+                      </dd>
+                    </Fragment>
+                  )
+                })}
                 {selected.zoneStates.map((zs) => (
                   <Fragment key={zs.zoneId}>
                     <dt>{config.zones.find((z) => z.zoneId === zs.zoneId)?.name ?? zs.zoneId}</dt>
@@ -153,15 +180,36 @@ function AreaView({ areaId }: { areaId: string }) {
                   </Fragment>
                 ))}
               </dl>
-              {/* 카메라별 bbox 크롭은 영상 전달 경로가 생기면 붙인다 */}
-              <div className="snap-row">
-                {cameras.map((c) => <div key={c.cameraId} className="placeholder-box">{c.cameraId.toUpperCase()} 스냅샷</div>)}
-              </div>
             </section>
           )}
         </aside>
       </div>
-      {summary?.status === 'offline' && <p className="page-message">카메라가 끊겨 이 구역은 감시 불가 상태입니다.</p>}
+    </div>
+  )
+}
+
+// 지금 화면을 얼마나 믿을 수 있는지 한 줄로 보여준다. 경고가 없을 때 안전한 것인지 못 본 것인지 구분한다
+function TrustStatus({ cameras, areaOffline, staleS, notEvaluated }: {
+  cameras: Camera[]; areaOffline: boolean; staleS: number | null; notEvaluated: string[]
+}) {
+  const names = (list: Camera[]) => list.map((c) => c.cameraId.toUpperCase()).join('·')
+  const down = cameras.filter((c) => c.online === false)
+  const unknown = cameras.filter((c) => c.online === null)
+  const blind: string[] = []
+  const limited: string[] = []
+  if (staleS !== null) blind.push(`화면 갱신 ${staleS.toFixed(0)}초 멈춤`)
+  if ((cameras.length > 0 && down.length === cameras.length) || (areaOffline && down.length === 0)) blind.push('카메라 끊김')
+  else if (down.length > 0) limited.push(`${names(down)} 끊김 · 위치 오차 큼`)
+  if (unknown.length > 0) limited.push(`${names(unknown)} 상태 미확인`)
+  if (cameras.length === 0 && !areaOffline) limited.push('카메라 정보 없음')
+  if (notEvaluated.length > 0) limited.push(`미판단: ${notEvaluated.join(' · ')}`)
+  const level = blind.length > 0 ? 'blind' : limited.length > 0 ? 'limited' : 'ok'
+  const detail = level === 'ok' ? `카메라 ${cameras.length}대 연결 · 모든 판정 켜짐` : [...blind, ...limited].join(' · ')
+  return (
+    <div className={`trust trust--${level}`} role="status" title={level === 'ok' ? undefined : '경고가 없어도 안전하다는 뜻이 아닙니다'}>
+      <span className={`status-dot status-dot--${level === 'ok' ? 'ok' : level === 'limited' ? 'warning' : 'danger'}`} aria-hidden="true" />
+      <b>{{ ok: '감시 정상', limited: '일부 제한', blind: '감시 불가' }[level]}</b>
+      <span className="trust__detail">{detail}</span>
     </div>
   )
 }
@@ -189,10 +237,11 @@ function Legend({ classes }: { classes: ClassInfo[] }) {
         <li key={c.cls}><span className={`legend__shape legend__shape--${c.shape} ${c.protected ? 'legend__shape--protected' : ''}`} />{c.label}</li>
       ))}
       <li><span className="legend__shape legend__shape--single" />한 카메라만 봄 (추정 오차)</li>
+      <li><span className="legend__shape legend__shape--held" />가려짐 · 마지막 관측 위치</li>
       <li><span className="legend__line legend__line--warning" />주의</li>
       <li><span className="legend__line legend__line--danger" />위험</li>
       <li><span className="legend__zone" />위험 구역</li>
-      <li><span className="legend__ppe">조끼</span>안전조끼 미착용</li>
+      {PPE_ITEMS.map(([key, name, short]) => <li key={key}><span className="legend__ppe">{short}</span>{name} 미착용</li>)}
     </ul>
   )
 }

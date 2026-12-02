@@ -30,14 +30,18 @@
   - 짝마다 걸린 시간: runs/edge/<session_id>/timings.jsonl (실시간 속도 측정용). 서버 응답을 받으면 한 줄을 쓴다
       frame      짝 번호 (= 서버로 보낸 pair_id. 응답 기록과 이 번호로 연결)
       wait_ms    짝이 만들어진 뒤 탐지를 시작하기까지 기다린 시간
-      detect_ms  카메라별 탐지 전체 시간 (= yolo_ms + pose_ms + 정리 시간)
+      detect_ms  카메라별 탐지 전체 시간 (= yolo_ms + pose_ms + ppe_ms + 정리 시간)
       yolo_ms    카메라별 물체 검출·추적 시간
       pose_ms    카메라별 발목(포즈) 시간. 사람이 없어 건너뛰면 0 근처
+      ppe_ms     카메라별 보호구 판별 시간 (--ppe 일 때만). 판별할 사람이 없으면 0 근처
       age_ms     카메라가 프레임을 받은 뒤 서버 전송 큐에 넣기까지 걸린 전체 시간
       queue_ms   전송 큐에서 기다린 시간
       rtt_ms     서버에 요청을 보낸 순간부터 응답을 받기까지 (노트북 단조 시계). dry-run 이면 null
       status     서버 상태 코드(201 등), dry-run, network-error, dropped(큐가 꽉 차 버림),
                  stale(카메라 수신부터 --max-age-ms 가 지나 보내지 않고 버림)
+  - --ppe: 사람마다 안전모·조끼 판별 결과(helmet·vest)를 붙인다. 규칙은 ppe_judge.py
+  - --video-port 8081: 박스와 번호를 그린 카메라별 영상을 관제 화면에 내보낸다. 주소와 주의점은 video_stream.py
+  - --relay-url https://...: 같은 영상을 중계 서버로 보낸다 (기본은 화면 전체를 흐리게). 토큰과 주의점은 video_push.py
   - 같은 session_id 기록 폴더가 이미 있으면 시작하지 않는다 (기록이 섞이지 않게. 이름 버전을 올리거나 폴더를 지우기)
 
 실행 (ai/ 폴더에서)
@@ -71,6 +75,9 @@ import cv2
 from bundle import MAX_SYNC_DELTA_MS, build_bundle, build_frame, check_session_id, clean_detections, edge_config, \
     explain_failure
 from camera_source import CameraSource
+from ppe_judge import add_ppe_args
+from video_push import VideoPush, add_relay_args, check_relay_args, read_upload_token
+from video_stream import VideoStream, add_video_args
 
 AI_DIR = Path(__file__).resolve().parent.parent           # ai/
 OUT_ROOT = AI_DIR / "runs" / "real"
@@ -172,9 +179,12 @@ class Recorder:
 class Sender:
     """짝지은 프레임을 탐지해서 서버로 보낸다. 별도 스레드에서 가장 최근 짝 하나만 처리한다"""
 
-    def __init__(self, session_id: str, detectors: dict, client, recorder: Recorder):
+    def __init__(self, session_id: str, detectors: dict, client, recorder: Recorder, ppe: dict | None = None,
+                 video: VideoStream | None = None, relay: VideoPush | None = None):
         self.session_id = session_id
         self.detectors = detectors
+        self.ppe = ppe or {}                        # 카메라별 보호구 판별기 (--ppe 일 때만)
+        self.videos = [v for v in (video, relay) if v]   # 관제 화면 영상 (--video-port, --relay-url 일 때만)
         self.client = client
         self.recorder = recorder
         self.stats = {"sent": 0, "skipped": 0, "removed": 0, "empty": 0, "errors": 0}
@@ -232,30 +242,36 @@ class Sender:
                 self._latest = None
             received_ms = max(f1.recv_ms, f2.recv_ms)
             wait_ms = time.time() * 1000 - received_ms
-            detect_ms, yolo_ms, pose_ms = {}, {}, {}
+            detect_ms, yolo_ms, pose_ms, ppe_ms = {}, {}, {}, {}
             try:
                 frames = []
                 for f in (f1, f2):
                     h, w = f.image.shape[:2]
                     detector = self.detectors[f.camera]
+                    ts = self.recorder.corrected_ms(f)
                     t0 = time.perf_counter()
                     raw = detector(f.image)
+                    if f.camera in self.ppe:            # 판별한 사람에게만 vest·helmet (observed_at_ms = 이 프레임 ts)
+                        judge = self.ppe[f.camera]
+                        judge(f.image, raw, ts)
+                        ppe_ms[f.camera] = judge.last_ms
                     detect_ms[f.camera] = round((time.perf_counter() - t0) * 1000, 1)
                     parts = getattr(detector, "last_ms", None) or {}
                     yolo_ms[f.camera] = parts.get("yolo")
                     pose_ms[f.camera] = parts.get("pose")
                     dets, removed = clean_detections(raw, w, h)
                     self.stats["removed"] += removed
-                    frames.append(build_frame(f.camera, n, self.recorder.corrected_ms(f), (w, h), dets,
+                    frames.append(build_frame(f.camera, n, ts, (w, h), dets,
                                               pts_ms=f.pts_ms, recv_ms=f.recv_ms))
             except Exception as e:                     # 모델 오류는 이 짝만 건너뜀
                 self.stats["errors"] += 1
                 print(f"  [탐지 오류] 짝 {n}: {e}")
                 continue
+            self._publish_video((f1, f2), frames)
             if not any(fr["detections"] for fr in frames):
                 self.stats["empty"] += 1
             meta = {"frame": n, "wait_ms": round(wait_ms, 1), "detect_ms": detect_ms,
-                    "yolo_ms": yolo_ms, "pose_ms": pose_ms,
+                    "yolo_ms": yolo_ms, "pose_ms": pose_ms, **({"ppe_ms": ppe_ms} if self.ppe else {}),
                     "age_ms": round(time.time() * 1000 - received_ms, 1)}
             self.client.send(build_bundle(self.session_id, n, frames,
                                           max_sync_delta_ms=int(self.recorder.tol_ms)), path="/detections", meta=meta,
@@ -263,6 +279,15 @@ class Sender:
             self.stats["sent"] += 1
             self.detect_ms.append(sum(detect_ms.values()))
             self._check_server()
+
+    def _publish_video(self, pair, frames):
+        """서버로 보내는 탐지 그대로, 두 카메라를 같은 짝으로 바꾼다. 영상 오류로 탐지 전송까지 빠지지 않게 한다"""
+        for video in self.videos:
+            try:
+                for f, fr in zip(pair, frames):
+                    video.publish(f.camera, f.image, fr["detections"])
+            except Exception as e:
+                print(f"  [영상 오류] {type(e).__name__}")
 
     def _check_server(self):
         """서버가 계속 거절할 이유(캘리브레이션 없음 등)로 실패했으면 멈춤 표시"""
@@ -292,9 +317,10 @@ def preview(f1, f2, width=640):
     return cv2.hconcat([a, b])
 
 
-def make_sender(args, recorder):
+def make_sender(args, recorder, video=None, relay=None):
     """--send 준비: session_id 확인 → 서버 확인 → 탐지기 2개(카메라별 추적) 준비"""
     from detector import Detector, parse_class_conf, parse_classes   # torch는 전송할 때만 불러옴
+    from ppe_judge import make_judges
     from server_client import ServerClient
 
     log_dir = SEND_ROOT / args.session
@@ -308,11 +334,14 @@ def make_sender(args, recorder):
     detectors = {cam: Detector(model=args.model, conf=args.conf, imgsz=args.imgsz,
                                class_conf=parse_class_conf(args.class_conf), classes=parse_classes(args.classes),
                                foot=args.foot) for cam in CAMERAS}
-    (client.out_dir / "edge_config.json").write_text(
-        json.dumps(edge_config(detectors["cam1"]), indent=2, ensure_ascii=False), encoding="utf-8")
+    judges = make_judges(args, CAMERAS)
+    config = edge_config(detectors["cam1"])
+    config["ppe"] = judges["cam1"].config() if judges else None
+    (client.out_dir / "edge_config.json").write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
     mode = "dry-run (파일로만 저장)" if args.dry_run else args.server
-    print(f"전송: session {args.session} | {mode} | 클래스 {args.classes} | 발 위치 {args.foot}")
-    return Sender(args.session, detectors, client, recorder)
+    ppe = f"켬 ({args.ppe_interval_ms:.0f}ms마다, 최대 {args.ppe_max_people}명)" if judges else "끔"
+    print(f"전송: session {args.session} | {mode} | 클래스 {args.classes} | 발 위치 {args.foot} | 보호구 {ppe}")
+    return Sender(args.session, detectors, client, recorder, ppe=judges, video=video, relay=relay)
 
 
 def main():
@@ -344,8 +373,17 @@ def main():
                       help="카메라 수신부터 이 시간이 지난 짝은 보내지 않고 버림 (0 = 끄기)")
     send.add_argument("--no-heartbeat", action="store_true",
                       help="heartbeat 를 보내지 않음 (서버에 /edge/heartbeat 가 아직 없을 때)")
+    add_ppe_args(parser)
+    add_video_args(parser)
+    add_relay_args(parser)
     args = parser.parse_args()
 
+    if args.video_port and not args.send:
+        raise SystemExit("--video-port 는 탐지 결과를 그리므로 --send 와 함께 써야 해요 (서버 없이 보려면 --send --dry-run)")
+    relay_url = check_relay_args(args)
+    if relay_url and not args.send:
+        raise SystemExit("--relay-url 은 탐지 결과를 그리므로 --send 와 함께 써야 해요 (탐지 서버 없이 보려면 --send --dry-run)")
+    relay_token = read_upload_token() if relay_url else None   # 모델·기록을 만들기 전에 확인
     if args.send:
         if not args.session:
             raise SystemExit("--send 에는 --session 이 필요해요 (해민이 캘리브레이션을 등록한 이름)")
@@ -363,8 +401,15 @@ def main():
             raise SystemExit(f"이미 녹화가 있어요: {out_dir}\n  덮어쓰지 않으려고 멈춰요. 회차 번호를 올리세요 (예: t2)")
     else:           # 안 주면 session_id(없으면 rec) + 시각
         out_dir = Path(args.out).expanduser() / f"{args.session or 'rec'}-{datetime.now():%Y%m%d-%H%M%S}"
+    # 화면을 미리 열어 둘 수 있게 모델보다 먼저 연다. 포트가 사용 중이면 녹화·전송 기록을 만들기 전에 멈춘다
+    video = VideoStream(CAMERAS, args.video_host, args.video_port) if args.video_port else None
+    if video:
+        print("영상: " + " | ".join(video.url(cam) for cam in CAMERAS), flush=True)
+    relay = VideoPush(CAMERAS, relay_url, relay_token, clear=args.relay_clear) if relay_url else None
+    if relay:
+        print(f"영상 중계: {relay.url} ({'선명하게' if relay.clear else '전체 흐리게'})", flush=True)
     rec = Recorder(out_dir, args.tol_ms, args.cam2_offset_ms, args.jpeg_quality, save=not args.no_save)
-    sender = make_sender(args, rec) if args.send else None   # 모델을 먼저 불러온 뒤 카메라를 연다
+    sender = make_sender(args, rec, video, relay) if args.send else None   # 모델을 먼저 불러온 뒤 카메라를 연다
     if sender:
         rec.on_pair = sender.offer
 
@@ -421,6 +466,10 @@ def main():
             sender.close()                     # 탐지 멈춤 → 전송 큐 비우기 → 시간 기록 닫기
         if heartbeat:
             heartbeat.stop()                   # 전송이 다 끝난 뒤 멈춤 (마지막 요청까지 기다림)
+        if video:
+            video.close()
+        if relay:
+            relay.close()
         if args.show:
             cv2.destroyAllWindows()
 
@@ -442,7 +491,8 @@ def main():
                         "stop_reason": sender.stop_reason, "log_dir": str(sender.client.out_dir),
                         "max_age_ms": args.max_age_ms or None,
                         "heartbeat": None if heartbeat is None else {"edge_run_id": heartbeat.edge_run_id,
-                                                                     **heartbeat.stats}}
+                                                                     **heartbeat.stats},
+                        "relay": relay.stats() if relay else None}
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
     print(f"\n끝: {elapsed:.1f}초 | {rec.status()} | 짝 {meta['pair_fps']} fps")
@@ -455,6 +505,8 @@ def main():
         print(f"  서버: {sender.client.summary()}")
         if heartbeat:
             print(f"  {heartbeat.summary()}")
+        if relay:
+            print(f"  {relay.summary()}")
         if sender.stop_reason:
             print(f"  멈춘 이유: {sender.stop_reason}")
         print(f"  전송 기록: {sender.client.out_dir}")

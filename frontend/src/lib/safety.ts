@@ -1,11 +1,20 @@
-import type { Alert, AlertKind, ClassInfo, Level, TrackedObject, Vec2, Zone } from '../api/types'
+import type { Alert, AlertKind, ClassInfo, Level, PpeItem, PpeState, TrackedObject, Vec2, Zone } from '../api/types'
 
 export const LEVEL_TEXT: Record<Alert['level'], string> = { warning: '주의', danger: '위험' }
+
+// 보호구 항목: [키, 이름, 평면도 배지 글자]
+export const PPE_ITEMS: [PpeItem, string, string][] = [['vest', '안전조끼', '조끼'], ['helmet', '안전모', '안전모']]
+
+export const PPE_STATUS_TEXT: Record<PpeState['status'], string> = { wearing: '착용', not_wearing: '미착용', unknown: '미판단' }
+
+// 화면에 보일 보호구 상태. snapshot이 오래되면 마지막 값을 믿지 않고 미판단으로 본다
+export const ppeStatus = (state: PpeState, stale: boolean): PpeState['status'] => (stale ? 'unknown' : state.status)
 
 export const KIND_TEXT: Record<AlertKind, string> = {
   collision: '충돌',
   zone: '위험 구역 접근·진입',
   vest: '안전조끼 미착용',
+  helmet: '안전모 미착용',
   system: '시스템',
 }
 
@@ -60,6 +69,8 @@ export function alertTitle(alert: Alert, objects: TrackedObject[], zones: Zone[]
       return `${who} → ${zones.find((z) => z.zoneId === alert.zoneId)?.name ?? '위험 구역'}`
     case 'vest':
       return `${who} · 안전조끼 미착용`
+    case 'helmet':
+      return `${who} · 안전모 미착용`
     case 'system':
       return alert.message ?? '시스템 경고'
   }
@@ -73,3 +84,11 @@ export const formatSince = (ms: number) => {
 
 export const formatClock = (ms: number) =>
   new Date(ms).toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })
+
+// 경고의 근거 위치가 추정일 때 그 사실을 알려주는 문구. 두 카메라로 확인된 위치면 null
+export function alertBasis(alert: Alert, objects: TrackedObject[]): string | null {
+  const involved = objects.filter((o) => o.objectId === alert.object1Id || o.objectId === alert.object2Id)
+  if (involved.some((o) => o.positionSource === 'held')) return '가려진 물체의 마지막 위치 기반'
+  if (involved.some((o) => o.positionSource === 'single_camera')) return '카메라 한 대 추정 위치 기반'
+  return null
+}

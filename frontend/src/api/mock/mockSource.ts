@@ -1,5 +1,6 @@
 import type { DataSource } from '../source'
 import type { Alert, AreaConfig } from '../types'
+import { withStreamUrl } from '../../lib/cameraStreams'
 import { ALERTS, AREA_CONFIGS, AREAS, CAMERAS, CLASSES, OBJECTS } from './data'
 
 // 불러온 시각 기준으로 경고 시작 시각을 고정해 두면 지속 시간이 실제처럼 늘어난다
@@ -41,8 +42,9 @@ export const mockSource: DataSource = {
         classes: CLASSES,
         objects: OBJECTS[areaId] ?? [],
         alerts: alerts.filter((a) => a.areaId === areaId),
-        // 안전조끼 판정은 예시 구역 A만 켜져 있다고 가정 (나머지는 미판단 표시 확인용)
-        evaluated: { collision: true, zone: true, vest: areaId === 'A' },
+        // 보호구 판정은 예시 구역 A만 켜져 있다고 가정 (나머지는 미판단 표시 확인용)
+        // A에는 착용·미착용·미판단(사람 #5 안전모)이 섞여 있다
+        evaluated: { collision: true, zone: true, vest: areaId === 'A', helmet: areaId === 'A' },
         capturedAtMs: Date.now(),
         staleAfterMs: 1000,
       },
@@ -50,7 +52,7 @@ export const mockSource: DataSource = {
     ),
 
   listCameras: (areaId, signal) =>
-    delay((CAMERAS[areaId] ?? []).map((c) => ({ ...c, lastFrameAtMs: c.online ? Date.now() - 30 : null })), signal),
+    delay((CAMERAS[areaId] ?? []).map((c) => withStreamUrl({ ...c, lastFrameAtMs: c.online ? Date.now() - 30 : null })), signal),
 
   listActiveAlerts: (signal) => delay(alerts, signal),
 

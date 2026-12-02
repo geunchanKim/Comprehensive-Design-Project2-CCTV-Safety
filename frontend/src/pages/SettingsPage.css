@@ -1,0 +1,140 @@
+/* 사업장·구역 설정 화면. app.css와 충돌하지 않게 따로 둔다 */
+
+.zone-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
+  align-items: start;
+  gap: 16px;
+}
+@media (max-width: 1100px) {
+  .zone-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+.zone-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.zone-canvas {
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--plan);
+}
+.zone-canvas svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: crosshair;
+}
+
+.zone-saved polygon {
+  fill: rgb(106 168 255 / 0.18);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.zone-saved--off polygon { stroke-dasharray: 6 4; fill: none; }
+.zone-saved text,
+.zone-draft text {
+  font-size: 28px;
+  font-weight: 700;
+  text-anchor: middle;
+  dominant-baseline: central;
+  paint-order: stroke;
+  stroke: rgb(0 0 0 / 0.7);
+  stroke-width: 5px;
+  pointer-events: none;
+}
+.zone-saved text { fill: var(--accent); }
+
+.zone-draft polygon {
+  fill: rgb(245 184 61 / 0.18);
+  stroke: none;
+}
+.zone-draft polyline {
+  fill: none;
+  stroke: var(--warning);
+  stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
+}
+.zone-draft circle {
+  fill: var(--warning);
+  stroke: #1a1205;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.zone-vertex { cursor: grab; touch-action: none; }
+.zone-vertex:active { cursor: grabbing; }
+.zone-draft .zone-vertex__hit { fill: transparent; stroke: none; }
+.zone-draft text {
+  font-size: 18px;
+  fill: #1a1205;
+  stroke: none;
+}
+
+.field input {
+  min-height: 40px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--plan);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.zone-points {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  display: grid;
+  gap: 2px;
+}
+
+.zone-save {
+  flex: none;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #06121f;
+}
+
+.zone-message {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  border: 1px solid var(--line);
+}
+.zone-message--error { border-color: var(--danger); color: var(--danger-text); }
+.zone-message--ok { border-color: var(--ok); color: var(--ok); }
+.zone-message--info { color: var(--muted); }
+
+.zone-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.zone-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.zone-list__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.zone-list li .btn { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.zone-list__editing b { color: var(--warning); }
+.zone-editing { border-color: var(--warning); }
+.zone-list li:last-child { border-bottom: 0; padding-bottom: 0; }
