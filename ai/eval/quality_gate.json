@@ -1,5 +1,5 @@
 {
-  "_설명": "quality_gate.py 기준. 직전 실험보다 아래만큼 넘게 나빠지면 실패. absolute 는 값이 있을 때만 검사 (null = 검사 안 함)",
+  "_설명": "quality_gate.py 기준. 직전 실험보다 아래만큼 넘게 나빠지면 실패. null 은 표에 참고로만 보여 줌. absolute 는 값이 있을 때만 검사",
   "condition": "basic/improved",
   "fallback_condition": "basic/baseline",
   "allowed_worse": {
@@ -7,8 +7,10 @@
     "accuracy": 0.02,
     "mismatch_rate": 0.02,
     "id_switches": 2,
-    "warn_fn": 0,
-    "warn_fp": 2
+    "warn_fn": null,
+    "warn_fp": null,
+    "warn_fn_band": 0,
+    "warn_fp_band": 2
   },
   "absolute": {
     "mean_cm": null,
@@ -16,6 +18,8 @@
     "mismatch_rate": null,
     "id_switches": null,
     "warn_fn": null,
-    "warn_fp": null
+    "warn_fp": null,
+    "warn_fn_band": null,
+    "warn_fp_band": null
   }
 }

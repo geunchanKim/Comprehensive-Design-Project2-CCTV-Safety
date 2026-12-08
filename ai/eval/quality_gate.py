@@ -10,6 +10,10 @@
   id_switches    같은 사람의 번호가 바뀐 횟수 (합)                   낮을수록 좋음
   warn_fn        근접 경고를 놓친 횟수 (crossing.csv 합)            낮을수록 좋음
   warn_fp        근접 경고를 잘못 낸 횟수 (crossing.csv 합)         낮을수록 좋음
+  warn_fn_band   경고 놓침 중 실제 거리 0.9~1.1m(1m 기준 경계) 를 뺀 횟수
+  warn_fp_band   경고 오경보 중 경계 구간을 뺀 횟수
+  경계 구간은 위치가 몇 cm만 달라도 맞음·틀림이 바뀌므로, 경고는 경계를 뺀 값으로 통과·실패를 판단하고
+  전체 놓침·오경보는 참고로 표에 같이 보여 준다 (quality_gate.json 에서 허용 폭이 null 이면 참고만)
 
 비교는 두 실험에 모두 있는 pack 만으로 한다 (pack 을 새로 넣거나 빼도 공정하게).
 기준은 quality_gate.json (허용 악화 폭 allowed_worse, 절대 기준 absolute).
@@ -31,10 +35,12 @@ import sys
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parent / "quality_gate.json"
-METRICS = ["accuracy", "mean_cm", "mismatch_rate", "id_switches", "warn_fn", "warn_fp"]
+METRICS = ["accuracy", "mean_cm", "mismatch_rate", "id_switches", "warn_fn", "warn_fp", "warn_fn_band", "warn_fp_band"]
+TREND_METRICS = METRICS[:6]                                # 추이 표에 넣는 지표
 HIGHER_BETTER = {"accuracy"}
 NAMES = {"accuracy": "위치 맞음률", "mean_cm": "평균 위치 오차", "mismatch_rate": "오매칭",
-         "id_switches": "ID 바뀜", "warn_fn": "경고 놓침", "warn_fp": "경고 오경보"}
+         "id_switches": "ID 바뀜", "warn_fn": "경고 놓침", "warn_fp": "경고 오경보",
+         "warn_fn_band": "경고 놓침 (경계 빼고)", "warn_fp_band": "경고 오경보 (경계 빼고)"}
 RATES = {"accuracy", "mismatch_rate"}
 
 
@@ -95,7 +101,16 @@ def metrics(run: dict, cond: str, packs: set[str] | None = None) -> dict:
         "id_switches": sum(int(_num(r["id_switches"]) or 0) for r in p),
         "warn_fn": sum(int(_num(r["warn_fn"]) or 0) for r in c) if c else None,
         "warn_fp": sum(int(_num(r["warn_fp"]) or 0) for r in c) if c else None,
+        "warn_fn_band": _band_sum(c, "warn_fn_band"),
+        "warn_fp_band": _band_sum(c, "warn_fp_band"),
     }
+
+
+def _band_sum(cross_rows: list[dict], key: str):
+    """crossing.csv 의 경계 빼고 지표 합. 열이 없는 옛 실험이면 None"""
+    if not cross_rows or any(r.get(key) in (None, "", "None") for r in cross_rows):
+        return None
+    return sum(int(_num(r[key])) for r in cross_rows)
 
 
 # ---------- 검사 ----------
@@ -119,7 +134,8 @@ def check(now: dict, before: dict | None, cfg: dict) -> list[dict]:
     out = []
     for key in METRICS:
         v, b = now.get(key), (before or {}).get(key)
-        item = {"key": key, "now": v, "before": b, "delta": None, "ok": True, "why": ""}
+        gated = cfg["allowed_worse"].get(key) is not None or cfg.get("absolute", {}).get(key) is not None
+        item = {"key": key, "now": v, "before": b, "delta": None, "ok": True, "why": "", "gated": gated}
         if v is None:
             out.append(item)
             continue
@@ -255,8 +271,13 @@ def report(label: str, cond: str, common: int, before: dict | None, items: list[
     for i in items:
         k = i["key"]
         delta = fmt_delta(k, i["delta"]) if i["delta"] not in (None, 0) else "-"
-        mark = "❌ " + i["why"] if not i["ok"] else "✅"
+        mark = "❌ " + i["why"] if not i["ok"] else ("✅" if i["gated"] else "참고")
         lines.append(f"| {NAMES[k]} | {fmt(k, i['before'])} | **{fmt(k, i['now'])}** | {delta} | {mark} |")
+    better = [i for i in items if i["delta"] not in (None, 0)
+              and ((i["delta"] > 0) == (i["key"] in HIGHER_BETTER))]
+    if better:
+        lines += ["", "**좋아진 지표:** " + ", ".join(
+            f"{NAMES[i['key']]} {fmt(i['key'], i['before'])} → {fmt(i['key'], i['now'])}" for i in better)]
     if failed:
         lines += ["", "> 기준을 넘게 나빠진 지표가 있어요. 의도한 변화라면 `ai/eval/quality_gate.json` 기준을 조정하세요."]
 
@@ -271,7 +292,7 @@ def report(label: str, cond: str, common: int, before: dict | None, items: list[
               "|---|---|---|---|---|---|---|---|---|"]
     for r in reversed(trend[-10:]):
         lines.append(f"| {r['label']} | `{r['commit']}` | {r['packs']} | " +
-                     " | ".join(fmt(k, r[k]) for k in METRICS) + " |")
+                     " | ".join(fmt(k, r[k]) for k in TREND_METRICS) + " |")
     lines += ["", "- 추이는 이번 실험의 pack 중 그 회차에도 있던 pack 으로 계산해요. pack 수가 다른 회차는 값이 튈 수 있어요.",
               "- 통과·실패 판단은 직전 실험과 같은 pack 끼리만 비교해요. 모든 회차는 결과 파일 `trend.csv` 에 있어요."]
     return "\n".join(lines) + "\n"
