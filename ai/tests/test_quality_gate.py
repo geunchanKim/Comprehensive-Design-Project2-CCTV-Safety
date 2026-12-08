@@ -79,3 +79,20 @@ def test_absolute_limit(tmp_path):
     cfg["absolute"]["mean_cm"] = 20.0
     (tmp_path / "cfg.json").write_text(json.dumps(cfg))
     assert quality_gate.main(["--root", str(tmp_path), "--label", "a", "--config", str(tmp_path / "cfg.json")]) == 1
+
+
+def test_trend_keeps_only_changed_runs_on_current_packs(tmp_path):
+    _run(tmp_path, "a", "2026-11-01T00:00:00", [("s1", 10, 10, 10, 20.0, 0.0, 0), ("old", 0, 10, 10, 90.0, 0.9, 9)])
+    _run(tmp_path, "b", "2026-11-02T00:00:00", [("s1", 10, 10, 10, 20.0, 0.0, 0)])     # a 와 같음 (old 는 빼고 계산)
+    _run(tmp_path, "c", "2026-11-03T00:00:00", [("s1", 10, 10, 10, 15.0, 0.0, 0)])     # 바뀜
+    _run(tmp_path, "d", "2026-11-04T00:00:00", [("s1", 10, 10, 10, 15.0, 0.0, 0)])     # c 와 같음
+    _run(tmp_path, "e", "2026-11-05T00:00:00", [("s1", 10, 10, 10, 15.0, 0.0, 0)])     # 이번 실험
+    assert quality_gate.main(["--root", str(tmp_path)]) == 0
+    rows = list(csv.DictReader(open(tmp_path / "e" / "trend.csv")))
+    assert [r["label"] for r in rows] == ["a", "b", "c", "d", "e"]                  # csv 에는 전부
+    assert float(rows[0]["mean_cm"]) == 20.0                                       # 이번 pack(s1)만으로 계산
+    md = (tmp_path / "e" / "gate.md").read_text()
+    assert "전체 5회 중 값이 바뀐 회차만" in md
+    table = md.split("| 실험 |")[1]
+    assert "| a |" in table and "| c |" in table and "| e |" in table
+    assert "| b |" not in table and "| d |" not in table

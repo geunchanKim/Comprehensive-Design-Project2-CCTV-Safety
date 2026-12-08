@@ -141,13 +141,31 @@ def check(now: dict, before: dict | None, cfg: dict) -> list[dict]:
 
 # ---------- 추이 ----------
 
-def trend_rows(runs: list[dict], cfg: dict) -> list[dict]:
+def trend_rows(runs: list[dict], cfg: dict, packs: set[str] | None = None) -> list[dict]:
+    """실험별 핵심 지표. packs 를 주면 그 pack 들만으로 계산 (이번 실험과 같은 기준으로 맞춤)"""
     rows = []
     for r in runs:
         cond = pick_condition(r, cfg)
-        m = metrics(r, cond)
+        use = packs_of(r, cond) & packs if packs is not None else None
+        if use is not None and not use:
+            continue                                       # 겹치는 pack 이 없는 옛 실험
+        m = metrics(r, cond, use)
         rows.append({"label": r["label"], "created": r["created"], "commit": r["commit"], "cond": cond, **m})
     return rows
+
+
+def changed_only(rows: list[dict]) -> list[dict]:
+    """지표가 직전 회차와 똑같은 회차는 빼고, 값이 바뀐 회차만 (마지막 회차는 항상 남김)
+    알고리즘을 안 바꾼 병합(문서·화면 수정)이 많아 그래프가 평평해지는 것을 막는다"""
+    out, last = [], None
+    for r in rows:
+        key = tuple(None if r[m] is None else round(r[m], 4) for m in METRICS) + (r["packs"],)
+        if key != last:
+            out.append(r)
+        last = key
+    if rows and out[-1] is not rows[-1]:
+        out.append(rows[-1])                               # 이번 실험은 값이 같아도 항상 보여 줌
+    return out
 
 
 def short(row: dict) -> str:
@@ -224,7 +242,8 @@ def write_trend_csv(path: Path, rows: list[dict]):
 
 # ---------- 보고서 ----------
 
-def report(label: str, cond: str, common: int, before: dict | None, items: list[dict], trend: list[dict]) -> str:
+def report(label: str, cond: str, common: int, before: dict | None, items: list[dict], trend: list[dict],
+           total_runs: int | None = None) -> str:
     failed = [i for i in items if not i["ok"]]
     head = "❌ 품질 검사 실패" if failed else "✅ 품질 검사 통과"
     lines = [f"## {head} `{label}`", ""]
@@ -242,7 +261,8 @@ def report(label: str, cond: str, common: int, before: dict | None, items: list[
         lines += ["", "> 기준을 넘게 나빠진 지표가 있어요. 의도한 변화라면 `ai/eval/quality_gate.json` 기준을 조정하세요."]
 
     recent = trend[-15:]
-    lines += ["", f"### 결과 추이 (최근 {len(recent)}회)", ""]
+    total = f" (전체 {total_runs}회 중 값이 바뀐 회차만)" if total_runs and total_runs != len(trend) else ""
+    lines += ["", f"### 결과 추이 — 최근 {len(recent)}회{total}", ""]
     for key, title, scale in (("accuracy", "위치 맞음률 (%)", 100), ("mean_cm", "평균 위치 오차 (cm)", 1)):
         chart = mermaid_chart(recent, key, title, scale)
         if chart:
@@ -252,7 +272,8 @@ def report(label: str, cond: str, common: int, before: dict | None, items: list[
     for r in reversed(trend[-10:]):
         lines.append(f"| {r['label']} | `{r['commit']}` | {r['packs']} | " +
                      " | ".join(fmt(k, r[k]) for k in METRICS) + " |")
-    lines += ["", "- 추이는 실험마다 돌린 pack 전체 기준이라, pack 수가 바뀐 회차는 값이 튈 수 있어요. 통과·실패 판단은 같은 pack 끼리만 비교해요."]
+    lines += ["", "- 추이는 이번 실험의 pack 중 그 회차에도 있던 pack 으로 계산해요. pack 수가 다른 회차는 값이 튈 수 있어요.",
+              "- 통과·실패 판단은 직전 실험과 같은 pack 끼리만 비교해요. 모든 회차는 결과 파일 `trend.csv` 에 있어요."]
     return "\n".join(lines) + "\n"
 
 
@@ -285,11 +306,12 @@ def main(argv=None) -> int:
     before = metrics(before_run, cond, common) if before_run else None
     items = check(now, before, cfg)
 
-    trend = trend_rows(runs[: idx + 1], cfg)
+    trend = trend_rows(runs[: idx + 1], cfg, packs_of(run, cond))
+    changed = changed_only(trend)
     out = root / run["label"]
     write_trend_csv(out / "trend.csv", trend)
-    (out / "trend.svg").write_text(svg_chart(trend[-15:]), encoding="utf-8")
-    md = report(run["label"], cond, len(common), before_run, items, trend)
+    (out / "trend.svg").write_text(svg_chart(changed[-15:]), encoding="utf-8")
+    md = report(run["label"], cond, len(common), before_run, items, changed, total_runs=len(trend))
     (out / "gate.md").write_text(md, encoding="utf-8")
     print(md)
     failed = [i for i in items if not i["ok"]]
