@@ -96,3 +96,25 @@ def test_trend_keeps_only_changed_runs_on_current_packs(tmp_path):
     table = md.split("| 실험 |")[1]
     assert "| a |" in table and "| c |" in table and "| e |" in table
     assert "| b |" not in table and "| d |" not in table
+
+
+def _band_run(root, label, created, warn_fp, warn_fp_band, mean_cm=10.0):
+    _run(root, label, created, [("s1", 10, 10, 10, mean_cm, 0.0, 0)])
+    with open(root / label / "crossing.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["pack", "cond", "warn_fn", "warn_fp", "warn_fn_band", "warn_fp_band"])
+        w.writerow(["s1", "basic/improved", 0, warn_fp, 0, warn_fp_band])
+
+
+def test_warnings_judged_without_boundary_band(tmp_path):
+    _band_run(tmp_path, "a", "2026-12-01T00:00:00", warn_fp=10, warn_fp_band=1, mean_cm=15.0)
+    # 오경보가 늘었지만 경계(0.9~1.1m) 빼면 그대로 → 통과, 전체 오경보는 참고로만
+    _band_run(tmp_path, "b", "2026-12-02T00:00:00", warn_fp=40, warn_fp_band=1, mean_cm=10.0)
+    assert quality_gate.main(["--root", str(tmp_path)]) == 0
+    md = (tmp_path / "b" / "gate.md").read_text()
+    assert "| 경고 오경보 | 10 | **40** | +30 | 참고 |" in md
+    assert "**좋아진 지표:** 평균 위치 오차 15.0 → 10.0" in md
+    # 경계 밖 오경보가 늘면 실패
+    _band_run(tmp_path, "c", "2026-12-03T00:00:00", warn_fp=40, warn_fp_band=5)
+    assert quality_gate.main(["--root", str(tmp_path)]) == 1
+    assert "경고 오경보 (경계 빼고)" in (tmp_path / "c" / "gate.md").read_text()
