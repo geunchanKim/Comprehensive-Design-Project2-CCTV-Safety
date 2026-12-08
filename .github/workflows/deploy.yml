@@ -103,9 +103,19 @@ jobs:
                    python /repo/ai/eval/run_experiment.py run --server http://127.0.0.1:32130 \
                      --out /out --label $LABEL --compare latest"
 
+      # 직전 실험보다 기준(ai/eval/quality_gate.json) 넘게 나빠지면 이 단계가 실패 → 빨간불
+      - name: 품질 검사 (직전 실험 대비) + 결과 추이
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:/repo:ro" -v "$EXP_ROOT:/out" python:3.11-slim \
+            python /repo/ai/eval/quality_gate.py --root /out --label "$LABEL"
+
       - name: 결과표를 작업 요약에 붙이기
         if: always()
-        run: cat "$EXP_ROOT/$LABEL/summary.md" >> "$GITHUB_STEP_SUMMARY" || echo "결과표 없음"
+        run: |
+          cat "$EXP_ROOT/$LABEL/gate.md" >> "$GITHUB_STEP_SUMMARY" || echo "품질 검사 결과 없음"
+          cat "$EXP_ROOT/$LABEL/summary.md" >> "$GITHUB_STEP_SUMMARY" || echo "결과표 없음"
 
       - name: 결과 파일 보관
         if: always()
