@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0",
+  "coordinate_system": "world_xy_m",
+  "coordinate_frame_id": "classroom-1125-xy",
+  "zones": [
+    {
+      "zone_id": "demo-zone-1",
+      "name": "위험구역 1",
+      "vertices": [[2.5, -0.3], [3.5, -0.3], [3.5, 0.5], [2.5, 0.5]],
+      "warning_distance_m": 0.5,
+      "enabled": true
+    }
+  ]
+}

@@ -10,7 +10,7 @@ import numpy as np
 import cv2
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import Response, StreamingResponse
-from sqlalchemy import select, update
+from sqlalchemy import BigInteger, cast, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -20,12 +20,14 @@ try:
     from .database import SessionLocal, get_db
     from .models import Camera, DashboardState, EdgeHeartbeat
     from .heartbeat import connection_state
+    from .floor_mapping import FloorMapping, camera_floor_mapping
     from .schemas import CalibrationProfile, DetectionBundleOut
 except ImportError:
     from dashboard import ContractModel, DashboardMap, DashboardSnapshot, ZoneSet, build_snapshot
     from database import SessionLocal, get_db
     from models import Camera, DashboardState, EdgeHeartbeat
     from heartbeat import connection_state
+    from floor_mapping import FloorMapping, camera_floor_mapping
     from schemas import CalibrationProfile, DetectionBundleOut
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -100,6 +102,28 @@ def configure(body: DashboardConfiguration, key=Depends(condition), db: Session 
     return Response(body.model_dump_json(), status_code=201, media_type="application/json", headers={"ETag": '"1"'})
 
 
+@router.get("/floor-mapping", response_model=FloorMapping)
+def get_floor_mapping(key=Depends(condition), db: Session = Depends(get_db)):
+    row = require_state(db, key)
+    cameras = list(db.scalars(select(Camera).where(
+        Camera.session_id == key[0], Camera.calibration_profile == key[1]).order_by(Camera.id)))
+    if not cameras:
+        raise HTTPException(404, "camera calibration is not configured for this session/profile")
+    sizes = {(camera.image_width, camera.image_height) for camera in cameras}
+    if len(sizes) != 1 or any(value <= 0 for size in sizes for value in size):
+        raise HTTPException(409, "floor mapping requires a common positive image_size for all cameras")
+    try:
+        mappings = {camera.id: camera_floor_mapping(camera) for camera in cameras}
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    result = FloorMapping(
+        coordinate_frame_id=row.map_config["coordinate_frame_id"],
+        calibration=f"{key[0]} ({key[1]}, pinhole; lens distortion not corrected)",
+        image_size=next(iter(sizes)), map_bounds=row.map_config["bounds"], cameras=mappings)
+    return Response(result.model_dump_json(), media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
+
+
 @router.get("/zones", response_model=ZoneSet)
 def get_zones(key=Depends(condition), db: Session = Depends(get_db)):
     row = require_state(db, key)
@@ -131,8 +155,36 @@ def put_zones(body: ZoneSet, key=Depends(condition), db: Session = Depends(get_d
     return Response(body.model_dump_json(), media_type="application/json", headers={"ETag": f'"{revision + 1}"'})
 
 
+def expire_stale_alerts(db, key):
+    """Lazy durable expiry on snapshot/alerts/SSE reads, serialized with publish."""
+    try:
+        from .alerts import SESSION_ALERT_TIMEOUT_MS, alert_query, end_active, visible_alerts
+        from .models import DashboardAlert
+    except ImportError:
+        from alerts import SESSION_ALERT_TIMEOUT_MS, alert_query, end_active, visible_alerts
+        from models import DashboardAlert
+    now = time.time_ns() // 1_000_000
+    # Filter in SQL: unchanged live/SSE polls do not fetch the full snapshot.
+    query = state_query(key).where(
+        cast(DashboardState.snapshot["emitted_at_ms"].as_string(), BigInteger) <= now - SESSION_ALERT_TIMEOUT_MS,
+        alert_query(key).where(DashboardAlert.active_key.is_not(None)).exists(),
+    ).with_for_update().execution_options(populate_existing=True)
+    row = db.scalar(query)
+    if row is None or not row.snapshot or now - row.snapshot["emitted_at_ms"] < SESSION_ALERT_TIMEOUT_MS:
+        return
+    if not any(item["active"] for item in row.snapshot["alerts"]):
+        return
+    end_active(db, key, row.snapshot["emitted_at_ms"] + SESSION_ALERT_TIMEOUT_MS)
+    snapshot = {**row.snapshot, "seq": row.seq + 1,
+                "alerts": [item.model_dump(mode="json") for item in visible_alerts(db, key)]}
+    row.seq += 1
+    row.snapshot = snapshot
+    db.commit()
+
+
 @router.get("/snapshot", response_model=DashboardSnapshot, responses={204: {"description": "No snapshot"}})
 def get_snapshot(key=Depends(condition), db: Session = Depends(get_db)):
+    expire_stale_alerts(db, key)
     row = db.scalar(state_query(key))
     if row is None or row.snapshot is None:
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
@@ -141,16 +193,20 @@ def get_snapshot(key=Depends(condition), db: Session = Depends(get_db)):
 
 @router.get("/events")
 def events(key=Depends(condition)):
-    def latest():
+    def latest(previous):
         with SessionLocal() as db:
-            row = db.scalar(state_query(key))
-            return row.snapshot if row else None
+            expire_stale_alerts(db, key)
+            query = state_query(key).with_only_columns(DashboardState.snapshot)
+            if previous is not None:
+                query = query.where(or_(DashboardState.stream_id != previous[0],
+                                        DashboardState.seq != previous[1]))
+            return db.scalar(query)
 
     async def stream():
         previous = None
         heartbeat = time.monotonic()
         while True:
-            snapshot = await run_in_threadpool(latest)
+            snapshot = await run_in_threadpool(latest, previous)
             if snapshot and (snapshot["stream_id"], snapshot["seq"]) != previous:
                 previous = snapshot["stream_id"], snapshot["seq"]
                 yield f"event: snapshot\nid: {previous[0]}:{previous[1]}\ndata: {json.dumps(snapshot)}\n\n"
@@ -169,6 +225,11 @@ def publish(db, body, algorithm, result):
     row = db.scalar(state_query(key).with_for_update())
     if row is None:
         return
+    # Keep historical detections, but never let a delayed observation rewind the
+    # live map/alerts. Observations survive zone edits that invalidate snapshot.
+    previous_capture = max((item["captured_at_ms"] for item in row.observations.values()), default=-1)
+    if max(frame.ts for frame in body.frames) < previous_capture:
+        return
     now = time.time_ns() // 1_000_000
     row.seq += 1
     snapshot = build_snapshot(
@@ -178,9 +239,11 @@ def publish(db, body, algorithm, result):
         stream_id=row.stream_id, seq=row.seq, evaluate_zones=True,
     )
     try:
-        from .alerts import sync_alerts
+        from .alerts import SESSION_ALERT_TIMEOUT_MS, end_active, sync_alerts
     except ImportError:
-        from alerts import sync_alerts
+        from alerts import SESSION_ALERT_TIMEOUT_MS, end_active, sync_alerts
+    if row.snapshot and now - row.snapshot["emitted_at_ms"] >= SESSION_ALERT_TIMEOUT_MS:
+        end_active(db, key, row.snapshot["emitted_at_ms"] + SESSION_ALERT_TIMEOUT_MS)
     snapshot.alerts = sync_alerts(db, key, snapshot, now)
     row.snapshot = snapshot.model_dump(mode="json")
     row.observations = {**row.observations, **{

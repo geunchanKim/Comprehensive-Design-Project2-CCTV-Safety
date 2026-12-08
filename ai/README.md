@@ -82,6 +82,9 @@ ai/
 │   ├── realtime.py            카메라 2대 수신 → 프레임 짝짓기(수신 시각 50ms) → 녹화·탐지·서버 전송
 │   ├── detector.py            YOLO11n(COCO) 탐지 + 카메라별 ByteTrack 추적
 │   ├── feet.py                발 위치: YOLO11n-pose 두 발목 중점 (신뢰도 낮으면 박스 하단)
+│   ├── ppe_judge.py           사람마다 안전모·조끼 판별 → 탐지에 helmet·vest (--ppe)
+│   ├── video_stream.py        관제 화면용 카메라 영상 (박스·번호, 카메라별 MJPEG, --video-port)
+│   ├── video_push.py          같은 영상을 중계 서버로 보내기 (기본은 전체 흐리게, --relay-url)
 │   ├── bundle.py              서버로 보낼 탐지 묶음 만들기
 │   ├── camera_source.py       RTSP·웹캠·영상 입력
 │   ├── unity_reader.py        Unity·녹화 폴더 읽기 → 탐지 → 서버 전송
@@ -98,10 +101,23 @@ ai/
 │   ├── real_pack.py           실측 정지 프레임 pack 만들기
 │   ├── eval_position.py       추정 위치 vs 정답 오차
 │   ├── eval_detection.py      탐지 성능
+│   ├── label_set.py           실제 영상 사람·의자 라벨 세트 만들기·탐지 오탐률 채점
+│   ├── pair_drops.py          짝 끊김 원인 나누기 (엣지 놓침 vs 서버 짝짓기 실패)
+│   ├── algorithm_replay.py    엣지 기록을 다시 보내 알고리즘 조건별 끊김·근접 경고 비교
+│   ├── chair_hold.py          의자 위치 유지 시뮬레이션 (사람–의자 경고 구간 수)
 │   └── packs/                 저장한 탐지 묶음 (real-* = 실측 15개, s1~s4 = Unity)
+├── ppe/                     보호구(안전모·조끼) 판별: 사람 영역 자르기 → 4종 탐지 → 사람별 상태
+│   ├── build_crops.py         Construction-PPE → 사람 영역 데이터셋, 사람별 정답
+│   ├── build_site_crops.py    11/25 실제 촬영 녹화 → 사람 영역 데이터셋 (자전거 헬멧, v2)
+│   ├── train_ppe.py           보호구 모델 학습 (runs/ppe_v1, runs/ppe_v2)
+│   ├── eval_person.py         사람별 착용 판별 정확도
+│   ├── eval_site.py           11/25 보호구 정지 장면(s20~s22)으로 모델 채점
+│   └── ppe_common.py          자르기·라벨·상태 결정 규칙 (CI 테스트)
 ├── scripts/, train.py, configs/   자체 학습 데이터·모델 (최종 실험은 COCO 원본 사용)
 ├── tests/                   단위 테스트
 ├── tools/                   테스트 보조 도구
+│   ├── demo_replay.py         시연 영상용: 11/25 녹화 한 장면을 새 세션으로 데모 서버에 재생 (보호구 v2, 카메라 영상 출력)
+│   └── demo_zones/            시연용 위험구역 (demo_replay.py --zones)
 ├── datasets/                (git 제외) 자체 학습 데이터
 └── runs/                    (git 제외) 녹화·탐지·실험 결과
 ```
@@ -191,7 +207,8 @@ python eval/timing_summary.py runs/edge/<session_id> [runs/edge/<다른 세션> 
 | 대기 | `wait_ms` | 프레임 쌍 생성 → 탐지 시작 |
 | 검출 합 | `yolo_ms` | 두 카메라의 물체 검출·추적 시간 합 |
 | 포즈 합 | `pose_ms` | 두 카메라의 발목 추정 시간 합 |
-| 탐지 합 | `detect_ms` | 두 카메라의 검출·포즈·정리 시간 합 |
+| 보호구 | `ppe_ms` | 카메라별 보호구 판별 시간 (`--ppe` 사용 시 기록) |
+| 탐지 합 | `detect_ms` | 두 카메라의 검출·포즈·보호구 판별·정리 시간 합 |
 | 엣지 전체 | `age_ms` | 프레임 수신 → 서버 전송 큐에 넣기 |
 | 서버 왕복 | `rtt_ms` | 요청 전송 → 응답 수신 |
 
@@ -200,6 +217,8 @@ python eval/timing_summary.py runs/edge/<session_id> [runs/edge/<다른 세션> 
 - 같은 `session_id`의 기록 폴더가 이미 있으면 시작하지 않습니다. 다시 측정할 때는 세션 버전을 올립니다(예: `v7`).
 
 자세한 기록 형식은 [realtime.py](edge/realtime.py) 상단 설명을 참고하세요.
+
+`ppe_ms`는 원본 시간 기록에서 확인할 수 있으며, 현재 `timing_summary.py`에는 별도 요약 열이 없습니다.
 
 ## 저장 위치와 전송 규칙
 
@@ -211,10 +230,35 @@ python eval/timing_summary.py runs/edge/<session_id> [runs/edge/<다른 세션> 
 
 서버는 같은 세션·프레임 쌍의 중복 전송과 같은 세션의 실험 조건 변경을 `409`로 거절합니다. 요청·응답 형식은 [메시지 계약](../docs/specs/message-spec.md)을 확인하세요.
 
+## 중계 서버로 영상 보내기
+
+관제 화면이 다른 네트워크에 있을 때, 박스를 그린 카메라 영상을 중계 서버로 보낸다. **기본은 꺼져 있고**, 탐지 결과는 지금처럼 탐지 서버로 따로 보낸다.
+
+```bash
+# 1. 업로드용 토큰 넣기 (입력해도 화면과 명령 기록에 남지 않음)
+read -rs VIDEO_UPLOAD_TOKEN && export VIDEO_UPLOAD_TOKEN
+
+# 2. 녹화를 새 세션으로 재생하면서 영상 보내기
+python tools/demo_replay.py s20/t2 --relay-url https://cctv.example.com
+
+# 3. 끝나면 토큰 지우기
+unset VIDEO_UPLOAD_TOKEN
+```
+
+- 실제 카메라는 `edge/realtime.py`의 `--send`에 `--relay-url`을 함께 준다
+- **기본은 화면 전체를 흐리게** 하고 박스와 번호만 선명하게 그린다. `--relay-clear`를 주면 얼굴이 보이는 영상을 보내므로, HTTPS와 업로드·보기 인증을 확인하고 팀원이 모두 동의한 뒤에만 쓴다
+- `http://`는 이 노트북(localhost)에서 테스트할 때만 쓸 수 있다. 토큰은 주소나 명령에 넣지 않는다
+- 중계 서버가 느리거나 꺼져도 탐지 전송은 계속하고, 영상은 최신 프레임부터 다시 보낸다. 상태가 바뀌면 `[영상 중계]`로 출력한다
+- 카메라 주소가 세션마다 같으므로 **한 번에 엣지 한 대만** 보낸다
+
+
 ## 관련 문서
 
 | 문서 | 내용 |
 | --- | --- |
+| [보호구 판별·데이터셋](../docs/specs/ppe-dataset.md) | PPE 판별 방식과 데이터셋 |
+| [탐지 오탐률 라벨링](../docs/specs/detection-label-set.md) | 실제 영상 라벨 세트 |
+| [보호구 연동 재생 테스트](../docs/specs/ppe-integration-replay.md) | v93·v94 연동 검증 |
 | [프로젝트 소개](../README.md) | 전체 시스템과 서버 실행 |
 | [캘리브레이션](calibration/README.md) | 카메라 보정과 서버 등록 |
 | [폴더 구조](#폴더-구조) | 녹화·탐지·평가 결과 저장 위치 |

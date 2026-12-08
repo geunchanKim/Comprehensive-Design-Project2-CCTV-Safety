@@ -14,6 +14,7 @@ YOLO·torch 없이 돌 수 있는 부분만 검사한다.
   - 녹화 여러 개 재생(replay_all): 녹화 폴더를 순서대로 찾는지
   - clock: 시스템 시계가 뒤로 가도 엣지 시각은 뒤로 가지 않는지
   - 오래된 짝 버리기: max_age_ms 를 넘긴 짝은 보내지 않고 stale 로 남기는지
+  - video_stream: 카메라별 MJPEG 영상, 서버로 보낸 번호와 같은 번호를 그리는지
   - heartbeat: 카메라마다 계약 필드를 순서대로 보내는지, 첫 프레임 전 last_recv_ms 가 null 인지
 
 실행 (레포 루트에서): python -m pytest ai/tests -q
@@ -170,6 +171,26 @@ def test_bundle_follows_server_rules():
     assert bundle["max_sync_delta_ms"] == 50
     assert [f["camera_id"] for f in bundle["frames"]] == ["cam1", "cam2"]
     assert set(bundle["frames"][0]) == {"camera_id", "frame_id", "ts", "image_size", "detections"}
+
+
+def test_track_number_keeps_one_class():
+    from track_ids import ClassStableIds
+    ids = ClassStableIds()
+    assert ids(2, "person") == 2
+    assert ids(2, "person") == 2                       # 같은 클래스면 원래 번호
+    split = ids(2, "chair")                            # 11/25 s41: 사람 2번이 의자로 바뀜
+    assert split != 2 and split >= ClassStableIds.SPLIT_BASE
+    assert ids(2, "chair") == split                    # 바뀐 클래스도 계속 같은 새 번호
+    assert ids(2, "person") == 2                       # 다시 사람이 되면 원래 번호
+    assert ids(5, "chair") == 5 and ids(5, "person") not in (5, split)
+    assert ids(None, "person") is None
+
+
+def test_track_link_duplicate_409_does_not_stop_sending():
+    from bundle import explain_failure
+    assert explain_failure(409, {"detail": "this camera/frame/track detection was already stored"}) is None
+    assert explain_failure(409, {"detail": "this session/pair detection bundle was already stored"})
+    assert explain_failure(409, {"detail": "session was already processed with different experiment settings"})
 
 
 def test_frame_carries_pts_and_receive_times():
@@ -807,3 +828,281 @@ def test_server_client_post_now_dry_run_writes_file(tmp_path):
     client.close()
     lines = (tmp_path / "sent_edge_heartbeat.jsonl").read_text().splitlines()
     assert [json.loads(line)["camera_id"] for line in lines] == ["cam1"]
+
+
+# ── 보호구 판별 (ppe_judge.py): 판별할 사람 고르기, 서버 계약 필드, Sender 연결 ──
+
+def _person(tid, bbox=(100, 100, 200, 400), cls="person"):
+    return {"track_id": tid, "cls": cls, "conf": 0.9, "bbox": list(bbox), "foot": [150, 400], "foot_src": "box"}
+
+
+def test_ppe_schedule_picks_new_people_first_and_waits_interval():
+    from ppe_judge import PpeSchedule
+    schedule = PpeSchedule(interval_ms=500, max_per_frame=2)
+    dets = [_person(1), _person(2), _person(3), _person(None), _person(4, cls="chair"),
+            _person(5, bbox=(0, 0, 20, 40))]                     # ID 없음·사람 아님·너무 작음은 판별 안 함
+    first = schedule.pick(dets, 1000)
+    assert first == [0, 1]                                         # 한 프레임 최대 2명
+    schedule.mark([dets[i]["track_id"] for i in first], 1000)
+    assert schedule.pick(dets, 1100) == [2]                        # 아직 판별 안 한 3번만
+    schedule.mark([3], 1100)
+    assert schedule.pick(dets, 1400) == []                         # 500ms 안 지남
+    assert schedule.pick(dets, 1500) == [0, 1]                     # 오래된 사람부터
+    assert schedule.pick(dets, 900) == [0, 1]                      # 시각이 뒤로 가면(재생 다시 시작) 다시 판별
+
+
+def test_ppe_schedule_rejects_interval_longer_than_server_hold():
+    from ppe_judge import PpeSchedule
+    with pytest.raises(ValueError):
+        PpeSchedule(interval_ms=3000)
+
+
+def test_judge_people_adds_server_contract_fields_only_when_judged():
+    from ppe_judge import PpeSchedule, judge_people
+    frame = np.zeros((1080, 1920, 3), np.uint8)
+    crops = []
+
+    def predict(images):
+        crops.extend(images)
+        # 안전모 씀(위쪽) + 조끼 안 씀 / 아무것도 없음
+        return [[(0, 0.8, 0.5, 0.1, 0.2, 0.1), (3, 0.7, 0.5, 0.5, 0.6, 0.4)], []][:len(images)]
+
+    schedule = PpeSchedule(interval_ms=500)
+    dets = [_person(1), _person(2), _person(3, cls="chair")]
+    assert judge_people(frame, dets, 1000, schedule, predict) == 2
+    assert crops[0].shape[:2] == (360, 120)                        # 학습과 같은 비율로 넓혀 자름 (위 15%, 아래 5%, 좌우 10%)
+    assert dets[0]["helmet"] == {"status": "wearing", "confidence": 0.8, "observed_at_ms": 1000}
+    assert dets[0]["vest"] == {"status": "not_wearing", "confidence": 0.7, "observed_at_ms": 1000}
+    assert dets[1]["helmet"] == {"status": "unknown", "confidence": None, "observed_at_ms": 1000}
+    assert "helmet" not in dets[2] and "vest" not in dets[2]       # 사람 이외 객체에는 안 붙임
+
+    later = [_person(1), _person(2)]
+    assert judge_people(frame, later, 1200, schedule, predict) == 0
+    assert all("helmet" not in d and "vest" not in d for d in later)   # 판별 안 한 프레임은 필드를 뺌
+
+
+def test_clean_detections_keeps_ppe_fields():
+    det = {**_person(1), "helmet": {"status": "wearing", "confidence": 0.8, "observed_at_ms": 1000}}
+    kept, removed = clean_detections([det], 1920, 1080)
+    assert removed == 0 and kept[0]["helmet"] == det["helmet"]
+
+
+def test_sender_attaches_ppe_with_frame_ts(tmp_path):
+    import time
+    from types import SimpleNamespace
+    from realtime import Sender
+
+    class FakeClient:
+        out_dir = tmp_path
+        last_failure = None
+        on_done = None
+        sent = []
+
+        def send(self, message, path, meta=None, age_ms=0.0):
+            self.sent.append((message, meta))
+            self.on_done(meta, 201, 1.0, 0.1)
+
+        def close(self, wait=None):
+            pass
+
+        def summary(self):
+            return "ok"
+
+    class FakeDetector:
+        last_ms = {"yolo": 1.0, "pose": 1.0}
+
+        def __call__(self, image):
+            return [_person(7)]
+
+    class FakeJudge:
+        last_ms = 4.0
+
+        def __call__(self, image, detections, ts_ms):
+            detections[0]["vest"] = {"status": "wearing", "confidence": 0.9, "observed_at_ms": ts_ms}
+
+    recorder = SimpleNamespace(tol_ms=50, corrected_ms=lambda f: f.recv_ms - 5)
+    client = FakeClient()
+    sender = Sender("classroom-1101-s1-t1", {"cam1": FakeDetector(), "cam2": FakeDetector()}, client, recorder,
+                    ppe={"cam1": FakeJudge()})
+    now = int(time.time() * 1000)
+    frame = lambda cam: SimpleNamespace(camera=cam, image=np.zeros((1080, 1920, 3), np.uint8), recv_ms=now, pts_ms=0.0)
+    sender.offer(1, frame("cam1"), frame("cam2"), 0)
+    for _ in range(100):
+        if client.sent:
+            break
+        time.sleep(0.02)
+    sender.close()
+
+    message, meta = client.sent[0]
+    cam1, cam2 = message["frames"]
+    assert cam1["detections"][0]["vest"]["observed_at_ms"] == cam1["ts"] == now - 5   # frame.ts 와 같은 시계
+    assert "vest" not in cam2["detections"][0]                                         # 판별기 없는 카메라
+    assert meta["ppe_ms"] == {"cam1": 4.0}
+
+
+def test_draw_tracks_scales_boxes_and_keeps_original():
+    from video_stream import draw_tracks
+    image = np.zeros((1080, 1920, 3), np.uint8)
+    out = draw_tracks(image, [{"cls": "person", "track_id": 3, "bbox": [400.0, 200.0, 800.0, 1000.0]}], width=960)
+    assert out.shape == (540, 960, 3)
+    assert tuple(out[300, 200]) == (0, 200, 0)      # 왼쪽 변: 원본 x=400 → 절반 크기에서 200
+    assert tuple(out[300, 300]) == (0, 0, 0)        # 박스 안은 그대로
+    assert not image.any()                          # 원본에는 그리지 않음
+
+
+def test_video_stream_sends_latest_frame_per_camera():
+    from http.client import HTTPConnection
+    from video_stream import VideoStream
+
+    def read_part(response):
+        headers = {}
+        while (line := response.readline().strip()):
+            key, value = line.decode().split(": ")
+            headers[key] = value
+        jpeg = response.read(int(headers["Content-Length"]))
+        assert response.readline() == b"\r\n"
+        assert response.readline() == b"--frame\r\n"      # 다음 프레임을 기다리지 않고 경계가 바로 온다
+        return cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+
+    video = VideoStream(("cam1", "cam2"), port=0)
+    conn = HTTPConnection("127.0.0.1", video.port, timeout=5)
+    try:
+        assert video.url("cam1") == f"http://127.0.0.1:{video.port}/cam1.mjpg"
+        video.publish("cam1", np.full((90, 160, 3), 50, np.uint8), [])
+        video.publish("cam1", np.full((90, 160, 3), 200, np.uint8), [])   # 보기 전에 바뀌면 최신 것만
+        video.publish("cam2", np.full((90, 160, 3), 100, np.uint8), [])
+        conn.request("GET", "/cam1.mjpg")
+        response = conn.getresponse()
+        assert response.status == 200
+        assert response.getheader("Content-Type") == "multipart/x-mixed-replace; boundary=frame"
+        assert response.readline() == b"--frame\r\n"
+        assert abs(int(read_part(response)[40, 80, 0]) - 200) <= 3        # cam2 프레임이 섞이지 않음
+        video.publish("cam1", np.full((90, 160, 3), 120, np.uint8), [])
+        assert abs(int(read_part(response)[40, 80, 0]) - 120) <= 3
+
+        other = HTTPConnection("127.0.0.1", video.port, timeout=5)
+        other.request("GET", "/cam3.mjpg")
+        assert other.getresponse().status == 404
+        other.close()
+
+        video.close()
+        assert response.read() == b""               # 재생이 끝나면 보던 화면의 연결도 끝난다
+    finally:
+        conn.close()
+
+
+def test_video_stream_stops_when_port_is_used():
+    from video_stream import VideoStream
+    video = VideoStream(("cam1",), port=0)
+    try:
+        with pytest.raises(SystemExit):
+            VideoStream(("cam1",), port=video.port)
+    finally:
+        video.close()
+
+
+def test_sender_publishes_same_detections_as_server(tmp_path):
+    from types import SimpleNamespace
+    from realtime import Sender
+
+    class FakeClient:
+        last_failure = None
+        out_dir = tmp_path
+
+        def __init__(self):
+            self.sent = []
+
+        def send(self, message, path=None, meta=None, age_ms=None):
+            self.sent.append(message)
+            self.on_done(meta, 201, 1.0, 0.0)
+
+        def close(self, wait=0):
+            pass
+
+        def summary(self):
+            return ""
+
+    class FakeVideo:
+        def __init__(self):
+            self.shown = {}
+
+        def publish(self, camera, image, detections):
+            self.shown[camera] = (image, detections)
+
+    det = {"cls": "person", "conf": 0.9, "bbox": [10.0, 10.0, 100.0, 200.0], "foot": [50.0, 200.0], "foot_src": "box"}
+    detect = lambda image: [{**det, "track_id": 3}, {**det, "track_id": None}]   # 번호 없는 탐지는 서버로 안 감
+    client, video = FakeClient(), FakeVideo()
+    recorder = SimpleNamespace(corrected_ms=lambda f: f.recv_ms, tol_ms=50)
+    sender = Sender("classroom-1014-s1-t1", {"cam1": detect, "cam2": detect}, client, recorder, video=video)
+    now = int(time.time() * 1000)
+    f1, f2 = (SimpleNamespace(camera=cam, image=np.zeros((1080, 1920, 3), np.uint8), recv_ms=now, pts_ms=0.0)
+              for cam in ("cam1", "cam2"))
+    sender.offer(1, f1, f2, 0)
+    for _ in range(100):
+        if client.sent:
+            break
+        time.sleep(0.02)
+    sender.close()
+
+    for f, sent in zip((f1, f2), client.sent[0]["frames"]):
+        image, shown = video.shown[f.camera]
+        assert image is f.image
+        assert shown == sent["detections"]
+        assert [d["track_id"] for d in shown] == [3]
+
+
+def test_demo_replay_loads_zones_for_same_map(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    from demo_replay import load_zones, map_frame
+    frame = map_frame("classroom")
+    assert load_zones(None, frame) == {"coordinate_frame_id": "classroom-1125-xy", "zones": []}
+    zone = load_zones("tools/demo_zones/classroom-s20-t2.json", frame)["zones"][0]
+    assert zone["vertices"] == [[2.5, -0.3], [3.5, -0.3], [3.5, 0.5], [2.5, 0.5]]
+    with pytest.raises(SystemExit):                 # DIY실 구역을 복도 지도에 넣지 않게
+        load_zones("tools/demo_zones/classroom-s20-t2.json", map_frame("corridor"))
+    with pytest.raises(SystemExit):
+        load_zones(str(tmp_path / "none.json"), frame)
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"coordinate_frame_id": frame, "zones": []}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        load_zones(str(empty), frame)
+
+
+def test_demo_replay_picks_scene_calibration():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    from demo_replay import calibration_for, scene_parts
+    assert scene_parts("s25/t3") == ("s25", "t3")
+    with pytest.raises(SystemExit):
+        scene_parts("25/3")
+    assert calibration_for("classroom", "s20/t1", None).name == "calib-classroom-1125-calib2.json"   # cam1이 움직이기 전
+    assert calibration_for("classroom", "s25/t3", None).name == "calib-classroom-1125.json"
+    assert calibration_for("corridor", "s40/t1", None).name == "calib-corridor-1125.json"
+
+
+def test_demo_replay_skips_prepared_session(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import demo_replay
+    prepared = "classroom-1125-s25-t3-v2"   # 지도만 등록하고 아직 재생하지 않은 세션
+
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/zones"):
+            return SimpleNamespace(status_code=200 if params["session_id"] == prepared else 404)
+        return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(demo_replay, "AI", tmp_path)
+    monkeypatch.setattr(demo_replay.requests, "get", fake_get)
+    assert demo_replay.next_session("http://server", "classroom-1125", "s25/t3") == "classroom-1125-s25-t3-v3"
+
+
+@pytest.mark.parametrize("flags", [["--skip-prepare"], ["--skip-prepare", "--prepare-only", "--session", "demo-session"]])
+def test_demo_replay_rejects_unprepared_skip_before_network(monkeypatch, flags):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import demo_replay
+    monkeypatch.setattr(sys, "argv", ["demo_replay.py", "s25/t3", *flags])
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid flags must fail before network or playback")
+    monkeypatch.setattr(demo_replay.requests, "get", unexpected)
+    with pytest.raises(SystemExit) as exc:
+        demo_replay.main()
+    assert exc.value.code == 2

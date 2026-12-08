@@ -161,7 +161,7 @@ def test_alert_warning_escalation_and_stream_reset(configured):
     assert new["alert_id"] != warning["alert_id"] and new["stream_id"] != warning["stream_id"]
     snapshot.risks = []
     # Ended warning-only occurrences disappear; the previous unacknowledged danger remains.
-    remaining = [item for item in save(500) if item["kind"] == "collision"]
+    remaining = [item for item in save(1501) if item["kind"] == "collision"]
     assert [item["alert_id"] for item in remaining] == [warning["alert_id"]]
 
 
@@ -371,3 +371,95 @@ def test_heartbeat_clock_timeout_and_isolation(configured, monkeypatch):
         assert db.get(EdgeHeartbeat, (key["session_id"], "cam1")).payload["edge_run_id"] == "run-2"
     assert client.post("/edge/heartbeat", json={**body, "last_recv_ms": 8001}).status_code == 422
     assert client.post("/edge/heartbeat", json={**body, "dropped_count": -1}).status_code == 422
+
+
+@pytest.mark.parametrize("risk_enabled", [False, True])
+@pytest.mark.parametrize("algorithm", ["baseline", "f-f"])
+@pytest.mark.parametrize("person_person,person_object,second_class,expected", [
+    (False, True, "person", 0), (False, True, "chair", 1),
+    (True, False, "person", 1), (True, False, "chair", 0),
+    (False, False, "chair", 0),
+])
+def test_collision_target_settings(configured, monkeypatch, person_person, person_object,
+                                   second_class, expected, algorithm, risk_enabled):
+    import backend.api as api
+    monkeypatch.setattr(api, "ENABLE_RISK_ANALYSIS", risk_enabled)
+    monkeypatch.setattr(api, "COLLISION_PERSON_PERSON", person_person)
+    monkeypatch.setattr(api, "COLLISION_PERSON_OBJECT", person_object)
+    monkeypatch.setattr(api, "ANKLE_FOOT_Z_MAX", 0.4)
+    key, _ = configured
+    key = {**key, "algorithm": algorithm}
+    config = configured[1]
+    if algorithm != "baseline":
+        assert client.put("/dashboard/configuration", params=key, json=config).status_code == 201
+    payload = detection_payload(session_id=key["session_id"])
+    monkeypatch.setattr(api, "LIVE_ALGORITHM", algorithm)
+    for frame in payload["frames"]:
+        frame["detections"].append({"track_id": 99, "cls": second_class, "conf": 0.9,
+                                    "bbox": list(frame["detections"][0]["bbox"])})
+    expected = expected if risk_enabled or (algorithm == "f-f" and second_class == "person") else 0
+    response = client.post("/detections", json=payload)
+    assert response.status_code == 201, response.text
+    assert len(response.json()["matches"]) == 2
+    assert len(response.json()["risks"]) == expected
+    snapshot = client.get("/dashboard/snapshot", params=key).json()
+    assert snapshot["collision_evaluated"] == bool((risk_enabled and (person_person or person_object))
+                                                     or (algorithm == "f-f" and person_person))
+    assert len([a for a in snapshot["alerts"] if a["kind"] == "collision"]) == expected
+
+
+def test_heartbeat_frames_stop_and_resume(configured, monkeypatch):
+    from backend import heartbeat as module
+    key, _ = configured
+    now = 1_000_000
+    monkeypatch.setattr(module.time, "time_ns", lambda: now * 1_000_000)
+    body = {"session_id": key["session_id"], "camera_id": "cam1", "edge_run_id": "demo-run",
+            "source": "folder", "last_recv_ms": 8000, "sent_at_ms": 8000,
+            "dropped_count": 0, "max_queue_age_ms": 0}
+    def camera():
+        return client.get("/dashboard/cameras", params=key).json()["cameras"][0]
+    assert client.post("/edge/heartbeat", json=body).status_code == 204
+    assert camera()["receive_status"] == "recent"
+    # Sender stays alive while frame reception stops for exactly 2 seconds.
+    now += 2000
+    body["sent_at_ms"] += 2000
+    assert client.post("/edge/heartbeat", json=body).status_code == 204
+    assert camera()["online"] is True
+    assert camera()["receive_status"] == "stale"
+    now += 100
+    body["sent_at_ms"] += 100
+    body["last_recv_ms"] = body["sent_at_ms"]
+    assert client.post("/edge/heartbeat", json=body).status_code == 204
+    assert camera()["receive_status"] == "recent"
+    assert camera()["online"] is True
+
+
+def test_zone_warning_intrusion_release_and_action(configured):
+    from backend.alerts import sync_alerts
+    from backend.dashboard import DashboardSnapshot
+    from backend.dashboard_api import state_query
+    from backend.models import DashboardAlert
+    key, _ = configured
+    assert client.post("/detections", json=detection_payload(session_id=key["session_id"])).status_code == 201
+    snapshot = DashboardSnapshot.model_validate(client.get("/dashboard/snapshot", params=key).json())
+    zone = RiskZone(zone_id="demo-zone", name="demo", vertices=[[0, 0], [2, 0], [2, 2], [0, 2]],
+                    warning_distance_m=0.5)
+    def save(x, now):
+        snapshot.objects[0].zone_states = [evaluate_zone(x, 1, zone)]
+        with SessionLocal() as db:
+            db.scalar(state_query(tuple(key.values())).with_for_update())
+            result = sync_alerts(db, tuple(key.values()), snapshot, now)
+            db.commit()
+            return [a for a in result if a.zone_id == "demo-zone"]
+    warning = save(-0.25, 100)[0]
+    assert warning.level == "warning" and warning.active
+    danger = save(0.5, 200)[0]
+    assert danger.level == "danger" and danger.alert_id == warning.alert_id
+    released = save(-1, 300)[0]
+    assert not released.active and released.reached_danger
+    assert client.post(f"/alerts/{danger.alert_id}/ack", params=key,
+                       json={"action": "radio"}).status_code == 204
+    with SessionLocal() as db:
+        row = db.get(DashboardAlert, danger.alert_id)
+        assert row.action == "radio" and row.acknowledged_at_ms is not None
+    assert save(-1, 400) == []
