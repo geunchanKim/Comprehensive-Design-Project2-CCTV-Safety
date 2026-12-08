@@ -1,0 +1,64 @@
+2026-12-08 PR 정리와 11/3 품질 저하 관련 설정 조사
+
+범위와 보존
+- 작업 경로: C:/Users/82105/Downloads/CCTV-Safety-backend
+- checkout: feat/server-week2-dashboard, 5bb17c8. 기존 미커밋 변경 및 다른 worktree 보존.
+- origin/develop fetch 완료: 84ba2db92545436410d84e44de04ca2b6af8b7b7.
+- 코드/운영 설정 수정, push, merge, 배포, 실험 서버 재생은 수행하지 않음.
+- PR 본문만 수정하고 재조회로 저장 결과 확인. before.json과 after.md로 변경 전후 보관.
+
+체크리스트 처리
+#73: 5개 완료. #79와 week1-closeout/followup, v6/v7 보고서 근거.
+#75: 배포 health, v7 등록/재생, 최적화 후보 commit·validation(basic/baseline), SSE/지도 표시 합의 완료.
+     서버 infra/.env 직접 확인은 근거 없음으로 미체크 유지. 유효 health와 파일 직접 확인을 구분.
+#83: 데모 DB/주소 공유, 실제 s10 heartbeat 재생 완료(11/13 관찰 기록).
+     화면/팝업/ack는 12/2 DIY실 녹화 종단 시험으로 대체됨. Unity sc10 자체 완료로 주장하지 않음.
+     실제 강의실 지도 원점/bounds 정합은 미체크 유지.
+#65: 3개 모두 11/25 다른 촬영 환경의 다점 보정·검증·세션 적용으로 대체됨 명시.
+     10/14 세션 precise 재계산 완료나 독립 basic/precise 비교 완료로 주장하지 않음.
+
+설정 조사 결론
+1. #73의 4e77802는 API에 StageTimer/성공 응답 timings_ms/구조화 로그를 추가.
+   #73~#75 구간 backend/geometry.py, tracking.py, risk.py diff는 없음.
+   dashboard.py는 계약 보조 코드 추가이며 기존 위치/추적 계산 변경과 구분.
+2. #75의 982062e는 infra/docker-compose.yaml과 infra/.env.example에서 아래를 변경.
+   ANKLE_FOOT_Z_MAX: 0.4 -> 0.15m
+   MAX_GROUND_DISTANCE_M: 2.0 -> 1.5m
+   GROUND_ANKLE_Z_M=0.08, SINGLE_CAMERA_ANKLE_Z_M=0.08, FLOOR_TRACK_GATE_M=0.8 전달 추가.
+   마지막 세 값은 기존 Python 기본값과 같음. 기존 명시 env override가 있으면 우선함.
+   ENABLE_RISK_ANALYSIS=false 유지. IMPROVED_FEATURES, 경고 거리, sync/epipolar, 상자 높이 변경 없음.
+3. 의도: 실측 107명 기준 0d465a015af99a2644afc6f0d56d9cbde65409b7의 Python 기본값과
+   Compose의 불일치를 해소. 해당 원 커밋은 1.40m 정답 쌍 최대 거리와 -0.10~0.12m 발목 높이를 근거로 명시.
+   따라서 실수로 수치를 바꾼 흔적보다는 의도적인 합의값 적용이라는 증거가 있음.
+4. 실제 적용 근거: docs/specs/week1-followup.md에 #75 병합 배포 2e1d2c3의 /health
+   발목 상한 0.15m, 매칭 거리 1.5m 기록. #75 작성 당시 2b899bc는 0.4/2.0m 기록.
+   이는 당시 health 기록이며 서버 .env 파일 직접 확인이나 두 pack 실험의 meta 확인을 대체하지 않음.
+
+품질 저하와 연결될 수 있는 경로 (코드 기반 가설)
+- valid_candidate는 삼각측량 Z가 허용 범위 밖이면 짝 후보를 거부한다.
+  상한 축소로 기존에 수락하던 0.15~0.4m 후보가 탈락할 수 있다.
+- ground-plane match_by_cost의 최대 비용은 MAX_GROUND_DISTANCE_M.
+  1.5~2.0m 투영점 거리 후보가 추가로 탈락할 수 있다.
+- 이로 인한 미매칭/단일 카메라 보완/바닥 추적 연결 변화가 ID와 경고 지표에 영향을 줄 가능성은 있다.
+  평균 오차가 반드시 커진다는 뜻은 아니며, 맞은 표본 구성도 달라질 수 있다.
+
+한계 및 발표 문구
+- 사용자 제시 동일 pack 27개 결과: 평균 오차 10.0->15.2cm, ID 45->117, 경고 놓침 11->34.
+  이 두 회차 원본 meta/summary/crossing과 health는 이번 조사에서 직접 검증하지 못함.
+- 같은 pack이어도 effective features/프로필/설정/캘리브레이션/평가 버전이 같은지는 별도 확인 필요.
+- 최신 quality_gate는 basic/improved를 우선 선택하고 없으면 basic/baseline으로 fallback한다.
+  추이의 비교 조건도 확인해야 한다. 기존 #79 basic/baseline 속도 검증은 cdfg 품질 통과 증거가 아니다.
+- 원인 확정에는 동일 코드·27 pack·평가 조건을 고정하고 0.4/2.0, 0.15/2.0,
+  0.4/1.5, 0.15/1.5 조합을 격리 환경에서 비교해야 한다. 이번에 재실험하지 않음.
+- 발표에 사용 가능한 표현: '계측 작업에 합의 설정의 배포 반영도 포함됐고,
+  이후 동일 pack 추이에서 품질 악화가 드러났다. 당시 품질 회귀 검사가 없어 자동 차단하지 못했다.
+  개별 설정의 인과관계는 비교 재실험이 필요하다.'
+- '발목 상한 축소가 세 지표 악화의 확정 원인' 또는 '계측 로깅이 정확도를 떨어뜨렸다'는 표현은 근거 부족.
+
+주요 링크
+https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/pull/73
+https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/pull/75
+https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/pull/83
+https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/pull/65
+https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/commit/982062e0d684eda6864e4014fb05a780b5535763
+https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/commit/0d465a015af99a2644afc6f0d56d9cbde65409b7
