@@ -22,22 +22,22 @@
 
 CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지하고, 서로 다른 화면의 동일인을 연결해 실제 바닥 좌표를 계산합니다. 한 카메라에서 작업자가 가려진 경우에는 이전 이동 경로를 이용해 위치 소실을 보완하고, 추정 좌표로 작업자와 장비 사이의 거리 및 충돌 위험을 판단합니다.
 
-![두 카메라 입력에서 위치 추정·저장·관제 화면까지의 데이터 흐름](docs/assets/system-flow.svg)
+[로고 기반 전체 시스템 구조도 보기](#시스템-구조)
 
 ## 현재 상태
 
-**2026-11-14 · develop `a16adcb` 기준.** 관제 API·엣지 heartbeat·프론트 HTTP adapter가 통합됐고, 해당 커밋의 CI와 자동 배포 워크플로가 성공했습니다. 실제 화면에서 danger 팝업과 확인까지 이어지는 종단 검증은 남아 있습니다.
+**2026-12-04 · main `b2e317b`의 구현과 12월 2일 통합 테스트 기록 기준.** 카메라 탐지·추적, 위치·구역·보호구 상태, 경고 팝업·조치 저장과 흐린 영상 중계가 연결되어 있습니다.
 
-![현재 통합된 기능과 검증이 남은 범위](docs/assets/integration-status.svg)
-
-| 영역 | 현재 제공 | 남은 확인 |
+| 영역 | 현재 제공 | 확인 범위·한계 |
 | --- | --- | --- |
-| 엣지 | 탐지·포즈 시간 분리, 오래된 전송 짝 버림, 카메라별 1초 heartbeat | 실제 재생에서 timeout·재시작·최신성 검증 |
-| 서버 | snapshot GET·SSE, 지도·구역 설정/판정, 카메라 상태, 영속 경고·확인 API | 실환경 전달 지연·부하 검증 |
-| 프론트 | snapshot·cameras·alerts 500ms polling, 위험 팝업·확인 HTTP 연결 | 실제 엣지→화면→ack 종단 리허설 |
-| 보호구·판정 설정 | 미판단 상태 표현, 전체 위험 분석 기본 비활성 | 보호구 결과 연결, 클래스 쌍별 판정 설정 |
+| 엣지 | 객체·포즈·보호구 탐지, ByteTrack 추적, heartbeat, 영상 흐림·박스·번호 표시 | 녹화 재생 10개 시험의 탐지 묶음 실패 0건; 실시간 카메라 시험과 구분 |
+| 서버·DB | 카메라 간 매칭, 위치 추정, 거리·구역 분석, 보호구 상태, 경고·조치·구역 저장 | 세션 섞임·경고 시간 겹침·서버 5xx 0건; 거리·가림·보호구 판정 한계 존재 |
+| 관제 화면 | HTTP polling, 평면도·추적, 카메라 영상, 위험 팝업·경고음·조치, 구역 설정 | 이벤트 기록 화면은 자리만 있으며 CSV 내보내기는 서버 API로 제공 |
+| 영상 중계 | 엣지의 흐린 JPEG를 별도 중계에서 MJPEG로 전달, HTTPS·용도별 토큰 인증 | 9·10번 영상 시험에서 카메라마다 168장 전송, 실패 0건; 분석 서버·DB와 독립 |
 
-실시간 `POST /detections`는 **baseline**으로 저장합니다. `improved`는 저장된 세션의 재계산 경로이며, `IMPROVED_FEATURES=cdfg`가 실시간 입력을 improved로 바꾸지는 않습니다. 전체 위험 분석 기본값은 `false`입니다.
+[12월 2일 종합 결과](docs/test-results/2026-12-02-midnight-summary.md)는 11월 25일 녹화를 새 세션으로 재생한 결과입니다. 사람·의자를 사용했으며 지게차·중장비는 시험하지 않았습니다. 테스트 뒤 위험 단계 해제 시 팝업·경고음을 종료하고 영상 연결을 재시도하는 프론트 수정이 반영됐으나, 해당 문서의 화면 결과는 수정 전 기준입니다.
+
+실시간 `POST /detections`의 알고리즘은 `LIVE_ALGORITHM`으로 선택하며 기본값은 `baseline`입니다. `IMPROVED_FEATURES=cdfg`만으로 실시간 알고리즘이 바뀌지는 않습니다. 전체 위험 분석 기본값은 `false`이고 시연 서버의 별도 override와 구분합니다.
 
 ### 실험 결과 요약
 
@@ -92,14 +92,20 @@ CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지
 | **캘리브레이션** | Unity 파라미터 변환, ChArUco·ArUco 실측 보정 | 구현 |
 | **매칭** | 렌즈 왜곡 보정, 에피폴라 제약, 좌표 평면 기반 1:1 대응 | 구현 |
 | **위치 추정** | 발목 삼각측량, 폐색 보완(단일 카메라 투영) | 구현 |
-| **안전 판단** | 거리·TTC, 구역 판정, 경고 저장·확인 | 구현 · 전체 위험 분석 기본 비활성 |
+| **안전 판단** | 거리·구역 판정, 보호구 상태, 경고 저장·확인·조치 | 구현 · 전체 위험 분석 기본 비활성 |
 | **평가** | 2×2 조건별 성공률·오차·통계 검정 자동 분석 | 구현 |
-| **관제 화면** | 위치·카메라·경고 조회, 위험 팝업·확인 | HTTP 연결 구현 · 종단 검증 대기 |
+| **관제 화면** | 평면도·추적, 카메라 영상·경고 팝업, 구역 설정 | 구현 · 녹화 재생 통합 검증 |
+| **영상 중계** | 엣지 영상 흐림·오버레이, 별도 HTTPS·토큰 인증 중계 | 구현 · 분석 서버·DB와 독립 |
 
 ## 시스템 구조
 
-입력과 탐지 처리는 엣지에서, 매칭·좌표 계산·영속화는 FastAPI에서 수행합니다. 관제 화면은 저장된 snapshot과 카메라·경고 상태를 각각 조회합니다. SSE는 서버가 제공하며 현재 프론트는 polling을 사용합니다.
+![로고 기반 시스템 구조: Tapo C200 두 대에서 엣지 탐지·추적, FastAPI 분석·PostgreSQL 저장 및 React 관제로 연결; 흐린 영상은 별도 Video Relay를 경유](docs/assets/system-architecture.png)
 
+입력 동기화와 객체·포즈·보호구 탐지는 **AI Edge**에서, 카메라 간 매칭·좌표 추정·거리·구역 분석과 상태 저장은 **FastAPI·PostgreSQL**에서 수행합니다. **React·TypeScript 관제 화면**은 REST API를 HTTP polling으로 조회하며 평면도·추적, 카메라 영상·경고 팝업과 구역 설정을 제공합니다. SSE는 서버에서 제공하지만 현재 화면 연결은 polling입니다.
+
+영상은 **AI Edge → Video Relay → Web Dashboard**의 별도 경로입니다. 엣지에서 전체 화면을 흐리게 한 뒤 박스·번호를 표시하고 JPEG를 HTTPS·업로드 토큰으로 전송합니다. 관제 화면은 보기 토큰을 사용하는 서버 측 프록시를 통해 MJPEG를 받습니다. 중계는 카메라별 최신 이미지만 메모리에 유지하며 분석 서버·DB를 거치거나 영상을 영속 저장하지 않습니다. 인증 토큰을 브라우저 번들·URL에 넣지 않습니다. 연결 설정은 [영상 중계 안내](video-relay/README.md)를 참고하세요.
+
+관제 기능은 **Live Monitoring / Floor Map & Tracks / Camera Video & Alert Popup / Zone Settings**입니다. 이벤트 기록 페이지는 아직 자리만 있으며, CSV 내보내기는 서버의 `GET /sessions/{session_id}/results.csv` API로 제공합니다.
 
 | 단계 | 처리 내용 |
 | --- | --- |
@@ -108,8 +114,10 @@ CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지
 | 3. 발 위치 추출 | YOLO11n-pose의 양 발목 중간점을 사용하고, 검출 실패 시 bbox 하단 중앙으로 대체 |
 | 4. 동일인 매칭 | 왜곡 보정 후 에피폴라·좌표 평면 조건과 헝가리안 알고리즘으로 1:1 대응 |
 | 5. 바닥 위치 추정 | 두 시점 삼각측량을 기본으로 사용하고, 한 시점 가림은 기존 경로에 한해 보완 |
-| 6. 안전 판단 | 칼만 필터로 통합 ID와 속도를 추정하고 거리·충돌 예상 시간(TTC) 계산 |
-| 7. 성능 평가 | 실제 영상은 실측 좌표, Unity 영상은 자동 생성된 Ground Truth와 비교 |
+| 6. 상태·안전 판단 | 칼만 필터로 통합 ID와 속도를 유지하고 거리·구역·보호구 상태와 경고 계산 |
+| 7. 관제·설정 | REST API polling으로 평면도·추적·경고 조회, 조치 저장 및 구역 설정 |
+| 8. 영상 전달 | 엣지에서 흐림·오버레이 처리한 영상을 별도 Video Relay를 거쳐 화면에 전달 |
+| 9. 성능 평가 | 실제 영상은 실측 좌표, Unity 영상은 자동 생성된 Ground Truth와 비교 |
 
 <details>
 <summary><strong>매칭·폐색 보완 세부 기준</strong></summary>
@@ -269,7 +277,7 @@ docker compose up --build
 - pgAdmin: <http://localhost:5050>
 - Compose 프론트: <http://localhost:32123>
 
-백엔드 컨테이너는 시작 시 Alembic migration을 head(`0013`)까지 적용합니다. 지도·카메라 캘리브레이션·탐지 입력이 자동 생성되지는 않습니다.
+백엔드 컨테이너는 시작 시 Alembic migration을 head(`0014`)까지 적용합니다. 지도·카메라 캘리브레이션·탐지 입력이 자동 생성되지는 않습니다.
 
 ### 5. 백엔드까지 연결해 실행하기
 
@@ -313,7 +321,8 @@ npm run dev
 | `GROUND_ANKLE_Z_M` / `SINGLE_CAMERA_ANKLE_Z_M` | 0.08 / 0.08 m | 발목 평면 투영 높이; 상자 하단은 0 m |
 | `FLOOR_TRACK_GATE_M` | 0.8 m | 바닥 추적 연결 거리 |
 | `MAX_SYNC_DELTA_MS` / `MAX_EPIPOLAR_ERROR_PX` | 50 ms / 50 px | 프레임 동기화 / 기준 매칭 허용치 |
-| `IMPROVED_FEATURES` | `cdfg` | improved 재계산 기능 조합 |
+| `LIVE_ALGORITHM` | `baseline` | 실시간 탐지 입력에 적용할 알고리즘 |
+| `IMPROVED_FEATURES` | `cdfg` | improved 알고리즘의 기능 조합 |
 | `WARNING_DISTANCE_M` / `DANGER_DISTANCE_M` | 1.0 / 0.5 m | 주의 / 위험 거리 |
 | `ENABLE_RISK_ANALYSIS` | **false** | 전체 위험 분석 활성화는 별도 결정 |
 
@@ -350,6 +359,7 @@ python detect_aruco.py `
 | `PUT` | `/cameras/{camera_id}/calibration` | 세션별 카메라 캘리브레이션 등록 |
 | `POST` | `/detections` | 동기화된 두 카메라의 탐지 묶음 처리 |
 | `POST` | `/ground-truth` | Unity 정답 좌표 저장 |
+| `GET` | `/sessions/{session_id}/results.csv` | 세션 결과 CSV 다운로드 (서버 API) |
 | `GET` | `/dashboard/snapshot` | 최신 저장 snapshot, 결과 없으면 204 |
 | `GET` | `/dashboard/events` | SSE snapshot 전달 |
 | `PUT` | `/dashboard/configuration` | 조건별 지도·구역 초기 설정 |
@@ -470,7 +480,8 @@ docker compose logs --tail 100 backend
 ├── frontend/              # React·TypeScript 관제 화면, HTTP adapter
 ├── scripts/               # 데모 실행·리허설·재생 도구
 ├── docs/                  # 회의 기록, 명세, API 문서
-├── infra/                 # PostgreSQL·Backend Docker Compose
+├── video-relay/           # 별도 JPEG·MJPEG 영상 중계, 토큰 인증
+├── infra/                 # PostgreSQL·Backend·Frontend Docker Compose
 └── unity-sim/             # Unity 시뮬레이터 서브모듈
 ```
 
@@ -487,18 +498,20 @@ docker compose logs --tail 100 backend
 | [s10 저장 탐지 재생](docs/benchmarks/2026-11-12-rehearsal-readiness.json) | 822/822쌍, 최소 약 0.616 m, warning 발생·danger 없음 |
 | [Unity sc10 서버 계약 검증](docs/specs/dashboard-rehearsal-1112.md) | GT bbox·발목 기반 130쌍, danger·ack·종료 후 보존 검증. YOLO·실제 화면 검증 아님 |
 
-### 다음 검증
+### 최신 통합 검증과 남은 확인
 
-- 실제 강의실 마커 원점·지도 bounds 정합
-- 실제 엣지 heartbeat를 포함한 s10 재생과 online/offline 전환
-- sc10 실제 탐지→관제 danger 팝업→확인·재조회 종단 리허설
-- 클래스 쌍별 대상·거리 설정과 보호구 결과 연결
-- 보행·여러 장소·가장자리 표본 확대 정량 평가
+- [12월 2일 종합 결과](docs/test-results/2026-12-02-midnight-summary.md): 녹화 재생 10개 시험, 위험구역·보호구·근접 경고, 4종 조치 저장, 흐린 영상 중계 확인.
+- [관제 화면 결과](docs/test-results/2026-12-02-midnight-dashboard.md)와 [DB·서버 결과](docs/test-results/2026-12-02-midnight-server-db.md): 화면과 DB의 확인 범위를 구분해 기록.
+- 남은 확인: 테스트 후 팝업·경고음 종료 및 영상 재연결 수정의 실제 화면 재검증, 실시간 카메라 시험, 가림·거리 오차·보호구 미판단 개선, 여러 장소·보행·가장자리 정량 평가.
 
-데모 실행과 완료 판정은 [리허설 인계 문서](docs/specs/dashboard-rehearsal-1112.md)를 따릅니다. 별도 데모에서 위험 분석을 활성화한 결과를 운영 기본값이나 전체 검증 완료로 해석하지 않습니다.
+별도 데모에서 위험 분석을 활성화한 결과를 운영 기본값이나 전체 검증 완료로 해석하지 않습니다. 위의 11월 CI·배포·로컬 테스트 수치는 당시 기록이며 현재 브랜치의 검증 수치가 아닙니다.
 
 ## 문서 모음
 
+- [전체 시스템 구조도 PNG](docs/assets/system-architecture.png)
+- [영상 중계 실행·인증·연결 안내](video-relay/README.md)
+- [12월 2일 통합 테스트 종합 결과](docs/test-results/2026-12-02-midnight-summary.md)
+- [보호구 상태 계약](docs/specs/ppe-state.md)
 - [관제 API·설정 계약](docs/specs/week2-dashboard.md)
 - [snapshot·경고 상태 계약](docs/specs/dashboard-stream.md)
 - [프론트 연결·요청 사항](docs/specs/frontend-api.md)
