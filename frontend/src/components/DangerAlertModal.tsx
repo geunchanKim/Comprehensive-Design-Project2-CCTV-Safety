@@ -4,6 +4,7 @@ import { dataSource } from '../api/source'
 import type { Alert, AreaSnapshot, AreaSummary, Camera, TrackedObject } from '../api/types'
 import { useStreamRetry } from '../hooks/useStreamRetry'
 import { enableAudio, useAlarm, type AlarmState } from '../lib/alarm'
+import { isRinging, muteAll, pendingDangers, pruneMuted, unmuteAll } from '../lib/dangerAlarm'
 import { alertBasis, alertTitle, formatClock, KIND_TEXT, objectName } from '../lib/safety'
 import FloorPlan from './FloorPlan'
 
@@ -21,24 +22,21 @@ interface Props {
   onAcknowledge: (alertId: string, action: string | null) => Promise<void>
 }
 
-// 지금 위험 단계이고 확인 전인 경고만 팝업에 띄운다. 주의로 내려가거나 끝나면 바로 닫힌다
-const needsConfirm = (a: Alert) => a.active && a.level === 'danger' && !a.acknowledged
-
 // 위험 발생 시 모든 화면 위에 뜨고, 확인하거나 위험 조건이 풀리면 닫힌다. 주의는 여기 뜨지 않는다.
 // 경고음도 여기서 관리한다. 팝업은 가장 오래된 경고 하나만 보여 주지만, 소리는 미확인 위험 전체를 기준으로 한다
 export default function DangerAlertModal({ alerts, areas, nowMs, onAcknowledge }: Props) {
-  const pending = alerts.filter(needsConfirm).sort((a, b) => a.startedAtMs - b.startedAtMs)
+  const pending = pendingDangers(alerts)
   // 소리를 끈 경고 ID. 끈 뒤에 새 ID가 생기면 다시 울린다
   const [mutedIds, setMutedIds] = useState<ReadonlySet<string>>(new Set())
-  const ringing = pending.some((a) => !mutedIds.has(a.alertId))
+  const ringing = isRinging(pending, mutedIds)
   const alarm = useAlarm(ringing)
 
   // 팝업에서 빠진 경고(확인·해제)는 끈 목록에서도 뺀다. 같은 ID가 다시 위험해지면 또 울려야 한다
-  const gone = [...mutedIds].filter((id) => !pending.some((a) => a.alertId === id))
-  if (gone.length > 0) setMutedIds(without(mutedIds, gone))
+  const pruned = pruneMuted(mutedIds, pending)
+  if (pruned !== mutedIds) setMutedIds(pruned)
 
-  const muteCurrent = () => setMutedIds((prev) => new Set([...prev, ...pending.map((a) => a.alertId)]))
-  const unmuteCurrent = () => setMutedIds((prev) => without(prev, pending.map((a) => a.alertId)))
+  const muteCurrent = () => setMutedIds((prev) => muteAll(prev, pending))
+  const unmuteCurrent = () => setMutedIds((prev) => unmuteAll(prev, pending))
 
   const alert = pending[0]
   if (!alert) return null
@@ -48,13 +46,6 @@ export default function DangerAlertModal({ alerts, areas, nowMs, onAcknowledge }
       area={areas.find((a) => a.areaId === alert.areaId)} nowMs={nowMs} onAcknowledge={onAcknowledge}
       alarm={alarm} onMute={muteCurrent} onUnmute={unmuteCurrent} />
   )
-}
-
-function without(set: ReadonlySet<string>, ids: string[]): ReadonlySet<string> {
-  if (!ids.some((id) => set.has(id))) return set
-  const next = new Set(set)
-  for (const id of ids) next.delete(id)
-  return next
 }
 
 interface AlertProps {
