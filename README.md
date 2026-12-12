@@ -548,21 +548,19 @@ docker compose logs --tail 100 backend
 
 ## 문서 모음
 
-- [11월 25일 현장 촬영 결과·한계·후속 작업](docs/shoot-results-1125.md)
-- [11월 25일 촬영 계획](docs/shoot-plan-1125.md)
-- [전체 시스템 구조도 PNG](docs/assets/system-architecture.png)
-- [영상 중계 실행·인증·연결 안내](video-relay/README.md)
-- [12월 2일 통합 테스트 종합 결과](docs/test-results/2026-12-02-midnight-summary.md)
-- [보호구 상태 계약](docs/specs/ppe-state.md)
-- [관제 API·설정 계약](docs/specs/week2-dashboard.md)
-- [snapshot·경고 상태 계약](docs/specs/dashboard-stream.md)
-- [프론트 연결·요청 사항](docs/specs/frontend-api.md)
-- [데모·리허설 인계](docs/specs/dashboard-rehearsal-1112.md)
-- [AI 학습 안내](ai/README.md)
-- [실제 카메라 캘리브레이션](ai/calibration/README.md)
-- [Unity·Edge·Backend 메시지 명세](docs/specs/message-spec.md)
-- [탐지·삼각측량 API](docs/detections-api.md)
-- [협업 및 커밋 규칙](CONVENTION.md)
+찾는 목적에 따라 아래 핵심 문서부터 확인하세요. 실험·검증 기록의 수치와 판정은 각 문서에 적힌 날짜·환경·범위를 기준으로 읽습니다.
+
+| 찾는 내용 | 문서 |
+| --- | --- |
+| 시스템 구조·모듈 실행 | [전체 구조도](docs/assets/system-architecture.png) · [AI·엣지 안내](ai/README.md) · [관제 화면 실행](frontend/README.md) · [영상 중계·인증](video-relay/README.md) |
+| 실제 카메라 준비 | [캘리브레이션 도구](ai/calibration/README.md) · [촬영 당일 실행표](docs/calibration-day-checklist.md) |
+| 11/25 현장 촬영 | [촬영 계획](docs/shoot-plan-1125.md) · [결과·한계·후속 작업](docs/shoot-results-1125.md) |
+| 12/2 녹화 재생 통합 검증 | [종합 결과](docs/test-results/2026-12-02-midnight-summary.md) · [관제 화면 결과](docs/test-results/2026-12-02-midnight-dashboard.md) · [DB·서버 결과](docs/test-results/2026-12-02-midnight-server-db.md) |
+| 탐지 전송·좌표 계산 | [Unity·Edge·Backend 메시지 명세](docs/specs/message-spec.md) · [탐지·삼각측량 API](docs/detections-api.md) |
+| 관제 상태·경고·보호구 | [관제 API·설정](docs/specs/week2-dashboard.md) · [snapshot·경고 상태](docs/specs/dashboard-stream.md) · [보호구 상태](docs/specs/ppe-state.md) · [프론트 연결](docs/specs/frontend-api.md) |
+| 위험구역 설정 | [구역 형식·판정](docs/specs/risk-zones.md) · [카메라 사진의 바닥 좌표 변환](docs/specs/floor-mapping.md) |
+| 실험 재현·자동 품질 검사 | [pack 평가 순서](#실험-재현) · [배포 후 검사 기준·결과 확인](#배포-후-자동-품질-검사) |
+| 협업·회의 기록 | [브랜치·커밋·PR 규칙](CONVENTION.md) · [회의록 폴더](docs/meeting-notes/) · [데모·리허설 인계](docs/specs/dashboard-rehearsal-1112.md) |
 
 ## 팀
 
