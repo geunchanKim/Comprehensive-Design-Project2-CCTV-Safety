@@ -471,6 +471,8 @@ python eval/run_experiment.py run `
 
 알고리즘을 수정한 뒤 같은 명령에 `--compare latest`를 추가하면 직전 결과와 현재 결과를 같은 표에서 비교합니다.
 
+두 실행에서 pack·캘리브레이션 조건·알고리즘·평가 허용 오차를 같게 유지하고, 비교하려는 변경만 적용합니다. 아래 예시는 첫 실행과 같은 결과 상위 폴더(`ai/runs/experiments/`)를 사용합니다. 그 사이 다른 실험을 실행했다면 `latest` 대신 비교 대상 결과 폴더를 지정하세요.
+
 ```powershell
 python eval/run_experiment.py run `
   --server http://localhost:8000 `
@@ -487,6 +489,8 @@ python eval/run_experiment.py run `
 | `summary.csv` | pack·클래스별 성공 수, 평균·P90 오차, 누락·오매칭률 |
 | `meta.json` | 서버 커밋, 설정, 평가 기준과 실행 시각 |
 | `<pack>/position_errors.csv` | 객체별 위치 오차와 상세 평가 결과 |
+
+비교 결과를 공유할 때는 두 실험의 `meta.json`과 `summary.csv`를 함께 확인합니다. 실행 이름·서버 커밋·health 설정·pack 목록·평가 기준을 확인할 수 있어, 서로 다른 조건의 수치를 같은 개선 결과로 읽는 일을 줄일 수 있습니다. 기본 위치 성공 판정은 50 cm 이내이며 `--thr`로 바꿀 수 있습니다. 논문의 15 cm 이내 비율과 구분해 적습니다.
 
 > 이 pack 평가는 서버 알고리즘의 반복 비교를 위한 도구입니다. 논문에 제시한 사람 107명의 실제 CCTV 2×2 실험과 Unity pack 평가는 데이터셋과 목적이 다릅니다.
 
