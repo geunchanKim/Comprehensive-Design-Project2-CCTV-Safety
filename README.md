@@ -233,10 +233,14 @@ DIY실과 복도에서 사람·의자를 사용해 위치 추정, 거리 경고�
 
 ### 준비 사항
 
-- Python 3.11 이상
-- Docker Desktop 및 Docker Compose
-- 프론트 로컬 개발: Node.js 22, npm (CI 기준)
-- Git
+| 도구 | 필요한 실행 경로 |
+| --- | --- |
+| Git | 저장소·서브모듈 받기 |
+| Python 3.11 이상 | 엣지 탐지, 실험 평가, 백엔드 로컬 테스트 |
+| Docker Desktop 및 Docker Compose | API·DB·관제 화면을 Compose로 실행 |
+| Node.js 22, npm (CI 기준) | 프론트를 Vite 개발 서버로 실행 |
+
+각 단계의 명령 블록은 **저장소 루트에서 시작**합니다. 앞 단계에서 `ai/`나 `infra/`로 이동했다면 루트로 돌아온 뒤 다음 블록을 실행하세요. 엣지를 실행하는 터미널에서는 2단계에서 만든 Python 가상환경을 활성화합니다. 서버·엣지·프론트를 계속 실행해야 하는 단계는 별도 터미널을 사용합니다.
 
 ### 1. 저장소와 서브모듈 받기
 
@@ -278,6 +282,8 @@ python edge/unity_reader.py <Unity_출력_폴더> --dry-run --max-frames 10 --sa
 ```
 
 결과는 `ai/runs/edge/<session_id>/`에 저장됩니다.
+
+Dry Run은 탐지와 메시지 파일 생성을 확인하는 단계입니다. API·DB 저장과 관제 화면 동작은 아래 연결 단계에서 확인합니다.
 
 ### 4. 백엔드와 데이터베이스 실행
 
