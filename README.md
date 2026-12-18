@@ -30,6 +30,7 @@ CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지
 | 실행 환경을 준비하고 결과 재현 | [빠른 시작](#빠른-시작) · [저장된 pack 평가](#실험-재현) |
 | 코드 변경 뒤 성능 악화 확인 | [자동 품질 검사](#배포-후-자동-품질-검사) |
 | API 계약·회의 기록 찾기 | [문서 모음](#문서-모음) |
+| 시기별 변경과 원본 PR 확인 | [변경 기록](CHANGELOG.md) |
 
 ## 현재 상태
 
@@ -544,6 +545,8 @@ docker compose logs --tail 100 backend
 
 ## 진행 상황과 다음 단계
 
+시기별 기능 추가·수정과 관련 PR은 [변경 기록](CHANGELOG.md)에 정리되어 있습니다. 아래 표는 통합·검증의 근거를 찾기 위한 요약입니다.
+
 ### 통합과 검증 기록
 
 | 근거 | 확인된 범위 |
@@ -575,10 +578,11 @@ docker compose logs --tail 100 backend
 
 ## 문서 모음
 
-찾는 목적에 따라 아래 핵심 문서부터 확인하세요. 실험·검증 기록의 수치와 판정은 각 문서에 적힌 날짜·환경·범위를 기준으로 읽습니다.
+전체 목록은 [문서 안내](docs/README.md)에서 설계·명세, 촬영·실험, 검증 결과, 개선 기록, 회의록 등으로 찾아볼 수 있습니다. 아래는 자주 찾는 핵심 문서입니다. 실험·검증 기록의 수치와 판정은 각 문서에 적힌 날짜·환경·범위를 기준으로 읽습니다.
 
 | 찾는 내용 | 문서 |
 | --- | --- |
+| 전체 문서·변경 이력 | [목적별 전체 문서 안내](docs/README.md) · [시기별 변경과 관련 PR](CHANGELOG.md) |
 | 시스템 구조·모듈 실행 | [전체 구조도](docs/assets/system-architecture.png) · [AI·엣지 안내](ai/README.md) · [관제 화면 실행](frontend/README.md) · [영상 중계·인증](video-relay/README.md) |
 | 실제 카메라 준비 | [캘리브레이션 도구](ai/calibration/README.md) · [촬영 당일 실행표](docs/calibration-day-checklist.md) |
 | 11/25 현장 촬영 | [촬영 계획](docs/shoot-plan-1125.md) · [결과·한계·후속 작업](docs/shoot-results-1125.md) |
