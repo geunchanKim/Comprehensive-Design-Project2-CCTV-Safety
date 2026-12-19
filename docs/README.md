@@ -62,6 +62,7 @@
 | [11/25 촬영 결과](shoot-results-1125.md) | 공간·카메라 배치, 장면별 결과, 발견한 문제와 담당 |
 | [11/25 의자 가림 후속 검증](specs/chair-occlusion-1125.md) | 의자가 가려질 때 경고가 끊긴 원인 분석과 `CHAIR_HOLD_MS` |
 | [촬영 동선 그림](assets/shoot-moves-1125.html) | 11/25 장면별 이동 경로 (HTML) |
+| [데이터 목록](data-catalog.md) | 녹화·pack·라벨·보호구 학습 데이터의 위치와 쓰는 법 |
 
 ## 4. 검증·성능 결과
 
