@@ -34,7 +34,7 @@ CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지
 
 ## 현재 상태
 
-**문서 확인: 2026-12-14 · main `89dcc91` 기준.** 카메라 탐지·추적, 위치·구역·보호구 상태, 경고 팝업·조치 저장과 흐린 영상 중계가 연결되어 있습니다. 아래 시험 수치는 12월 2일 통합 테스트 기록이며, 문서 확인일에 새로 측정한 결과가 아닙니다.
+**문서 확인: 2026-12-19 · main `77d29e7` 기준.** 카메라 탐지·추적, 위치·구역·보호구 상태, 경고 팝업·조치 저장과 흐린 영상 중계가 연결되어 있습니다. 아래 시험 수치는 12월 2일 통합 테스트 기록이며, 문서 확인일에 새로 측정한 결과가 아닙니다.
 
 | 영역 | 현재 제공 | 확인 범위·한계 |
 | --- | --- | --- |
@@ -340,9 +340,11 @@ npm run dev
 
 환경변수 override가 우선합니다. 전체 목록은 [환경변수 예시](infra/.env.example), 실제 적용값은 `/health`에서 확인합니다.
 
+발목 높이 상한은 10/31 합의 기준의 `0.15 m`에서 후속 [PR #143](https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/pull/143)으로 `0.22 m`로 변경됐습니다. 아래 표는 현재 main의 Python·Compose·환경변수 예시 기준입니다. 기존 `.env`에 값을 직접 지정했다면 해당 값이 계속 우선하므로 `/health`의 `ankle_foot_z_max`를 확인하세요. 이 변경을 논문의 107명 실측 결과를 다시 측정한 것으로 해석하지 않습니다.
+
 | 설정 | 기본값 | 의미 |
 | --- | --- | --- |
-| `ANKLE_FOOT_Z_MIN` / `ANKLE_FOOT_Z_MAX` | −0.1 / **0.15 m** | 삼각측량 발목 높이 범위 |
+| `ANKLE_FOOT_Z_MIN` / `ANKLE_FOOT_Z_MAX` | −0.1 / **0.22 m** | 삼각측량 발목 높이 범위 |
 | `BOX_FOOT_Z_MIN` / `BOX_FOOT_Z_MAX` | −0.35 / 0.2 m | bbox 하단 높이 범위 |
 | `MAX_GROUND_DISTANCE_M` | 1.5 m | 개선 매칭 거리 |
 | `GROUND_ANKLE_Z_M` / `SINGLE_CAMERA_ANKLE_Z_M` | 0.08 / 0.08 m | 발목 평면 투영 높이; 상자 하단은 0 m |
