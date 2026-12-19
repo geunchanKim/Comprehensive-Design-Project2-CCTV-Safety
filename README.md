@@ -12,7 +12,7 @@
 [![CI](https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/actions/workflows/ci.yml/badge.svg)](https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/actions/workflows/ci.yml)
 ![Research](https://img.shields.io/badge/status-research_prototype-38B2AC?style=flat-square)
 
-[**현재 상태**](#현재-상태) · [**연구 배경**](#연구-배경) · [**주요 기능**](#주요-기능) · [**시스템 구조**](#시스템-구조) · [**실험 결과**](#실험-결과) · [**빠른 시작**](#빠른-시작) · [**실험 재현**](#실험-재현) · [**문제 해결**](#문제-해결)
+[**현재 상태**](#현재-상태) · [**연구 배경**](#연구-배경) · [**주요 기능**](#주요-기능) · [**시스템 구조**](#시스템-구조) · [**실험 결과**](#실험-결과) · [**빠른 시작**](#빠른-시작) · [**실험 재현**](#실험-재현) · [**문제 해결**](#문제-해결) · [**다음 단계**](#진행-상황과-다음-단계) · [**문서 모음**](#문서-모음)
 
 </div>
 
@@ -24,9 +24,17 @@ CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지
 
 [로고 기반 전체 시스템 구조도 보기](#시스템-구조)
 
+| 읽는 목적 | 바로 가기 |
+| --- | --- |
+| 현장 관측과 통합 시험의 성과·한계 확인 | [11/25 현장 결과](#11월-25일-현장-촬영-결과) · [12/2 통합 검증](docs/test-results/2026-12-02-midnight-summary.md) |
+| 실행 환경을 준비하고 결과 재현 | [빠른 시작](#빠른-시작) · [저장된 pack 평가](#실험-재현) |
+| 코드 변경 뒤 성능 악화 확인 | [자동 품질 검사](#배포-후-자동-품질-검사) |
+| API 계약·회의 기록 찾기 | [문서 모음](#문서-모음) |
+| 시기별 변경과 원본 PR 확인 | [변경 기록](CHANGELOG.md) |
+
 ## 현재 상태
 
-**2026-12-04 · main `b2e317b`의 구현과 12월 2일 통합 테스트 기록 기준.** 카메라 탐지·추적, 위치·구역·보호구 상태, 경고 팝업·조치 저장과 흐린 영상 중계가 연결되어 있습니다.
+**문서 확인: 2026-12-19 · main `77d29e7` 기준.** 카메라 탐지·추적, 위치·구역·보호구 상태, 경고 팝업·조치 저장과 흐린 영상 중계가 연결되어 있습니다. 아래 시험 수치는 12월 2일 통합 테스트 기록이며, 문서 확인일에 새로 측정한 결과가 아닙니다.
 
 | 영역 | 현재 제공 | 확인 범위·한계 |
 | --- | --- | --- |
@@ -68,6 +76,19 @@ CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지
 > **관련 논문**<br>
 > 「IP 카메라 기반 사람 위치 추정에서 렌즈 캘리브레이션과 매칭 알고리즘의 효과 분석」<br>
 > 아래 실험 결과는 실제 CCTV 정지 장면의 위치 추정 평가입니다. 관제 종단 검증과 평가 범위가 다릅니다.
+
+### 11월 25일 현장 촬영 결과
+
+DIY실과 복도에서 사람·의자를 사용해 위치 추정, 거리 경고와 보호구 판별을 확인했습니다. 아래는 [현장 촬영 기록](docs/shoot-results-1125.md)의 관측 요약이며, 정답 라벨로 채점한 논문의 107명 위치 추정 결과와는 별도입니다.
+
+| 확인 항목 | 현장 관측 |
+| --- | --- |
+| 위치·매칭 | 정지 장면의 사람 매칭은 대체로 유지됐고 가까운 줄·가운데 위치 오차는 10 cm 안쪽으로 관측됨. 먼 줄에서는 약 −0.3~+0.35 m 차이 발생 |
+| 거리 경고 | s24·s25 t3·s29에서 경고 단계 변화를 확인. 실제보다 거리를 5~10 cm 멀게 계산해 주의 누락·위험 단계 미진입 사례 발생 |
+| 의자·보호구 | 의자의 방향·가림에 따라 검출과 경고가 끊겼으며, 자전거 헬멧은 미판단 사례가 많았음 |
+| 전송·녹화 | 테더링 지연과 추적 번호의 클래스 변경에 따른 409로 일부 촬영이 누락·중단됨. 클래스 변경 대응은 엣지 #122·서버 #123에서 후속 반영 |
+
+촬영 조건과 제외한 시도는 [11/25 상세 결과](docs/shoot-results-1125.md), 이후 같은 녹화를 새 세션으로 재생한 통합 검증은 [12/2 종합 결과](docs/test-results/2026-12-02-midnight-summary.md)를 참고하세요. 현장 관측 당시의 문제와 후속 수정의 검증 범위는 각 기록을 기준으로 구분합니다.
 
 ## 연구 배경
 
@@ -213,10 +234,14 @@ CCTV Safety는 두 대의 **TP-Link Tapo C200** 영상에서 작업자를 탐지
 
 ### 준비 사항
 
-- Python 3.11 이상
-- Docker Desktop 및 Docker Compose
-- 프론트 로컬 개발: Node.js 22, npm (CI 기준)
-- Git
+| 도구 | 필요한 실행 경로 |
+| --- | --- |
+| Git | 저장소·서브모듈 받기 |
+| Python 3.11 이상 | 엣지 탐지, 실험 평가, 백엔드 로컬 테스트 |
+| Docker Desktop 및 Docker Compose | API·DB·관제 화면을 Compose로 실행 |
+| Node.js 22, npm (CI 기준) | 프론트를 Vite 개발 서버로 실행 |
+
+각 단계의 명령 블록은 **저장소 루트에서 시작**합니다. 앞 단계에서 `ai/`나 `infra/`로 이동했다면 루트로 돌아온 뒤 다음 블록을 실행하세요. 엣지를 실행하는 터미널에서는 2단계에서 만든 Python 가상환경을 활성화합니다. 서버·엣지·프론트를 계속 실행해야 하는 단계는 별도 터미널을 사용합니다.
 
 ### 1. 저장소와 서브모듈 받기
 
@@ -258,6 +283,8 @@ python edge/unity_reader.py <Unity_출력_폴더> --dry-run --max-frames 10 --sa
 ```
 
 결과는 `ai/runs/edge/<session_id>/`에 저장됩니다.
+
+Dry Run은 탐지와 메시지 파일 생성을 확인하는 단계입니다. API·DB 저장과 관제 화면 동작은 아래 연결 단계에서 확인합니다.
 
 ### 4. 백엔드와 데이터베이스 실행
 
@@ -313,9 +340,11 @@ npm run dev
 
 환경변수 override가 우선합니다. 전체 목록은 [환경변수 예시](infra/.env.example), 실제 적용값은 `/health`에서 확인합니다.
 
+발목 높이 상한은 10/31 합의 기준의 `0.15 m`에서 후속 [PR #143](https://github.com/geunchanKim/Comprehensive-Design-Project2-CCTV-Safety/pull/143)으로 `0.22 m`로 변경됐습니다. 아래 표는 현재 main의 Python·Compose·환경변수 예시 기준입니다. 기존 `.env`에 값을 직접 지정했다면 해당 값이 계속 우선하므로 `/health`의 `ankle_foot_z_max`를 확인하세요. 이 변경을 논문의 107명 실측 결과를 다시 측정한 것으로 해석하지 않습니다.
+
 | 설정 | 기본값 | 의미 |
 | --- | --- | --- |
-| `ANKLE_FOOT_Z_MIN` / `ANKLE_FOOT_Z_MAX` | −0.1 / **0.15 m** | 삼각측량 발목 높이 범위 |
+| `ANKLE_FOOT_Z_MIN` / `ANKLE_FOOT_Z_MAX` | −0.1 / **0.22 m** | 삼각측량 발목 높이 범위 |
 | `BOX_FOOT_Z_MIN` / `BOX_FOOT_Z_MAX` | −0.35 / 0.2 m | bbox 하단 높이 범위 |
 | `MAX_GROUND_DISTANCE_M` | 1.5 m | 개선 매칭 거리 |
 | `GROUND_ANKLE_Z_M` / `SINGLE_CAMERA_ANKLE_Z_M` | 0.08 / 0.08 m | 발목 평면 투영 높이; 상자 하단은 0 m |
@@ -402,6 +431,33 @@ GitHub Actions는 `develop`·`main` 브랜치의 push와 PR마다 다음 검증�
 | `edge-test` | AI·평가 코드 문법 검사와 엣지 테스트 실행 |
 | `frontend-test` | Node.js 22, `npm ci`, 빌드·린트 |
 
+### 배포 후 자동 품질 검사
+
+`develop` push 또는 수동 실행으로 시작하는 [Deploy 워크플로](.github/workflows/deploy.yml)는 백엔드 테스트 → 배포·응답 확인 → 실험 재전송 → 품질 검사 순으로 진행합니다. PR의 CI와는 별도로, **배포가 끝난 서버**를 대상으로 저장된 pack의 결과가 이전보다 나빠졌는지 확인합니다.
+
+[품질 검사 코드](ai/eval/quality_gate.py)는 사람(`person`)의 `basic/improved` 조건을 우선 사용하고, 해당 조건이 없으면 `basic/baseline`을 선택합니다. 선택한 조건의 이전 실험과 공통으로 존재하는 pack만 비교하며, 현재 [설정 파일](ai/eval/quality_gate.json)의 허용 악화 폭은 다음과 같습니다. 아래 폭을 초과하면 검사 단계가 실패합니다.
+
+| 판정 지표 | 이전 실험 대비 허용 악화 폭 |
+| --- | --- |
+| 평균 바닥 위치 오차 | +2 cm |
+| 위치 맞음률(정답에서 50 cm 이내 1:1 배정 비율) | −2%p |
+| 오매칭률 | +2%p |
+| ID 변경 횟수 | +2회 |
+| 경계 구간을 제외한 경고 놓침 | 증가 허용 없음 |
+| 경계 구간을 제외한 경고 오경보 | +2회 |
+
+경고 판정에서는 실제 거리 0.9~1.1 m의 경계 구간을 제외합니다. 전체 경고 놓침·오경보는 참고 지표로 표시하며, 절대 성능 기준은 현재 설정하지 않았습니다. 비교 가능한 이전 실험이나 공통 pack이 없으면 이번 결과를 기준선으로 저장하고, 값이 없는 지표는 악화 여부를 판정하지 않습니다. 따라서 검사 통과만으로 모든 지표의 비교나 실제 현장 검증이 완료됐다고 볼 수는 없습니다.
+
+Actions 실행의 작업 요약에서 검사표와 실험 결과를 확인할 수 있습니다. `experiment-<label>` artifact에는 `gate.md`(검사 결과), `summary.md`(실험 비교표), `trend.csv`·`trend.svg`(결과 추이) 등이 보관됩니다. 검사 실패는 배포 후 발견한 성능 악화를 알리며, 이 워크플로에는 자동 롤백 단계가 없습니다.
+
+이미 생성한 로컬 실험 결과도 저장소 루트에서 검사할 수 있습니다.
+
+```powershell
+python ai/eval/quality_gate.py --root ai/runs/experiments --label <실험명>
+```
+
+보고서만 생성하려면 `--report-only`를 추가합니다. 이 옵션은 지표가 악화돼도 실패 종료 코드를 반환하지 않으므로 자동 판정 실행과 구분합니다.
+
 ## 실험 재현
 
 탐지 결과를 압축한 **experiment pack**을 서버에 다시 전송하면 YOLO 추론을 반복하지 않고도 동일 입력으로 위치 추정 알고리즘을 비교할 수 있습니다. 저장소에는 `s1`~`s4`의 bbox·발목 기준 pack이 포함되어 있습니다.
@@ -424,6 +480,8 @@ python eval/run_experiment.py run `
 
 알고리즘을 수정한 뒤 같은 명령에 `--compare latest`를 추가하면 직전 결과와 현재 결과를 같은 표에서 비교합니다.
 
+두 실행에서 pack·캘리브레이션 조건·알고리즘·평가 허용 오차를 같게 유지하고, 비교하려는 변경만 적용합니다. 아래 예시는 첫 실행과 같은 결과 상위 폴더(`ai/runs/experiments/`)를 사용합니다. 그 사이 다른 실험을 실행했다면 `latest` 대신 비교 대상 결과 폴더를 지정하세요.
+
 ```powershell
 python eval/run_experiment.py run `
   --server http://localhost:8000 `
@@ -440,6 +498,8 @@ python eval/run_experiment.py run `
 | `summary.csv` | pack·클래스별 성공 수, 평균·P90 오차, 누락·오매칭률 |
 | `meta.json` | 서버 커밋, 설정, 평가 기준과 실행 시각 |
 | `<pack>/position_errors.csv` | 객체별 위치 오차와 상세 평가 결과 |
+
+비교 결과를 공유할 때는 두 실험의 `meta.json`과 `summary.csv`를 함께 확인합니다. 실행 이름·서버 커밋·health 설정·pack 목록·평가 기준을 확인할 수 있어, 서로 다른 조건의 수치를 같은 개선 결과로 읽는 일을 줄일 수 있습니다. 기본 위치 성공 판정은 50 cm 이내이며 `--thr`로 바꿀 수 있습니다. 논문의 15 cm 이내 비율과 구분해 적습니다.
 
 > 이 pack 평가는 서버 알고리즘의 반복 비교를 위한 도구입니다. 논문에 제시한 사람 107명의 실제 CCTV 2×2 실험과 Unity pack 평가는 데이터셋과 목적이 다릅니다.
 
@@ -487,6 +547,8 @@ docker compose logs --tail 100 backend
 
 ## 진행 상황과 다음 단계
 
+시기별 기능 추가·수정과 관련 PR은 [변경 기록](CHANGELOG.md)에 정리되어 있습니다. 아래 표는 통합·검증의 근거를 찾기 위한 요약입니다.
+
 ### 통합과 검증 기록
 
 | 근거 | 확인된 범위 |
@@ -502,25 +564,36 @@ docker compose logs --tail 100 backend
 
 - [12월 2일 종합 결과](docs/test-results/2026-12-02-midnight-summary.md): 녹화 재생 10개 시험, 위험구역·보호구·근접 경고, 4종 조치 저장, 흐린 영상 중계 확인.
 - [관제 화면 결과](docs/test-results/2026-12-02-midnight-dashboard.md)와 [DB·서버 결과](docs/test-results/2026-12-02-midnight-server-db.md): 화면과 DB의 확인 범위를 구분해 기록.
-- 남은 확인: 테스트 후 팝업·경고음 종료 및 영상 재연결 수정의 실제 화면 재검증, 실시간 카메라 시험, 가림·거리 오차·보호구 미판단 개선, 여러 장소·보행·가장자리 정량 평가.
+
+### 다음 단계와 완료 판단
+
+| 후속 항목 | 완료를 확인할 근거 |
+| --- | --- |
+| 팝업·경고음·영상 재연결 | 테스트 후 반영된 수정에 대해 위험 해제·새 위험 발생·중계 중단 및 복구를 실제 화면에서 재검증한 기록 |
+| 실시간 카메라 통합 시험 | 녹화 재생과 구분한 카메라→탐지→서버→화면 시험, 입력·서버 설정과 전송 실패·상태 표시 기록 |
+| 의자 가림·거리 오차·보호구 미판단 개선 | [11/25 관측](docs/shoot-results-1125.md)과 [12/2 통합 결과](docs/test-results/2026-12-02-midnight-summary.md)의 사례를 같은 입력·조건으로 비교한 개선 전후 결과 |
+| 적용 범위 확대 | 여러 장소·보행·화면 가장자리의 정답 좌표 기반 평가와 실제 장비 대상 시험. 기존 사람·의자 시험과 별도로 기록 |
+
+위 항목은 추가 검증 과제입니다. 12/2 시연·12/9 발표의 진행 여부와, 기능별로 위 조건을 검증했는지는 구분합니다. 후속 변경은 main 반영 여부와 검증 기록을 함께 확인해 이 표를 갱신합니다.
 
 별도 데모에서 위험 분석을 활성화한 결과를 운영 기본값이나 전체 검증 완료로 해석하지 않습니다. 위의 11월 CI·배포·로컬 테스트 수치는 당시 기록이며 현재 브랜치의 검증 수치가 아닙니다.
 
 ## 문서 모음
 
-- [전체 시스템 구조도 PNG](docs/assets/system-architecture.png)
-- [영상 중계 실행·인증·연결 안내](video-relay/README.md)
-- [12월 2일 통합 테스트 종합 결과](docs/test-results/2026-12-02-midnight-summary.md)
-- [보호구 상태 계약](docs/specs/ppe-state.md)
-- [관제 API·설정 계약](docs/specs/week2-dashboard.md)
-- [snapshot·경고 상태 계약](docs/specs/dashboard-stream.md)
-- [프론트 연결·요청 사항](docs/specs/frontend-api.md)
-- [데모·리허설 인계](docs/specs/dashboard-rehearsal-1112.md)
-- [AI 학습 안내](ai/README.md)
-- [실제 카메라 캘리브레이션](ai/calibration/README.md)
-- [Unity·Edge·Backend 메시지 명세](docs/specs/message-spec.md)
-- [탐지·삼각측량 API](docs/detections-api.md)
-- [협업 및 커밋 규칙](CONVENTION.md)
+전체 목록은 [문서 안내](docs/README.md)에서 설계·명세, 촬영·실험, 검증 결과, 개선 기록, 회의록 등으로 찾아볼 수 있습니다. 아래는 자주 찾는 핵심 문서입니다. 실험·검증 기록의 수치와 판정은 각 문서에 적힌 날짜·환경·범위를 기준으로 읽습니다.
+
+| 찾는 내용 | 문서 |
+| --- | --- |
+| 전체 문서·변경 이력 | [목적별 전체 문서 안내](docs/README.md) · [시기별 변경과 관련 PR](CHANGELOG.md) |
+| 시스템 구조·모듈 실행 | [전체 구조도](docs/assets/system-architecture.png) · [AI·엣지 안내](ai/README.md) · [관제 화면 실행](frontend/README.md) · [영상 중계·인증](video-relay/README.md) |
+| 실제 카메라 준비 | [캘리브레이션 도구](ai/calibration/README.md) · [촬영 당일 실행표](docs/calibration-day-checklist.md) |
+| 11/25 현장 촬영 | [촬영 계획](docs/shoot-plan-1125.md) · [결과·한계·후속 작업](docs/shoot-results-1125.md) |
+| 12/2 녹화 재생 통합 검증 | [종합 결과](docs/test-results/2026-12-02-midnight-summary.md) · [관제 화면 결과](docs/test-results/2026-12-02-midnight-dashboard.md) · [DB·서버 결과](docs/test-results/2026-12-02-midnight-server-db.md) |
+| 탐지 전송·좌표 계산 | [Unity·Edge·Backend 메시지 명세](docs/specs/message-spec.md) · [탐지·삼각측량 API](docs/detections-api.md) |
+| 관제 상태·경고·보호구 | [관제 API·설정](docs/specs/week2-dashboard.md) · [snapshot·경고 상태](docs/specs/dashboard-stream.md) · [보호구 상태](docs/specs/ppe-state.md) · [프론트 연결](docs/specs/frontend-api.md) |
+| 위험구역 설정 | [구역 형식·판정](docs/specs/risk-zones.md) · [카메라 사진의 바닥 좌표 변환](docs/specs/floor-mapping.md) |
+| 실험 재현·자동 품질 검사 | [pack 평가 순서](#실험-재현) · [배포 후 검사 기준·결과 확인](#배포-후-자동-품질-검사) |
+| 협업·회의 기록 | [브랜치·커밋·PR 규칙](CONVENTION.md) · [회의록 폴더](docs/meeting-notes/) · [데모·리허설 인계](docs/specs/dashboard-rehearsal-1112.md) |
 
 ## 팀
 
