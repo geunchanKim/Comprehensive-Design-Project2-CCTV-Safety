@@ -23,6 +23,7 @@
 | 문서 | 내용 |
 | --- | --- |
 | [프로젝트 README](../README.md) | 프로젝트 소개, 실험 결과 요약, 설치·실행, API 요약 |
+| [기능 시연 영상](https://youtu.be/sqQFrhC3E48) | 지능형 CCTV 기반 산업현장 안전관제 시스템의 YouTube 시연 영상 |
 | [AI 모듈 안내](../ai/README.md) | 엣지 탐지·추적, 실험 재현, 속도 측정 방법 |
 | [카메라 캘리브레이션 도구](../ai/calibration/README.md) | ArUco 마커로 카메라 보정 파일(`cam1.json`, `cam2.json`) 만들기 |
 | [관제 화면](../frontend/README.md) | Vite + React 프론트엔드 실행 방법 |
