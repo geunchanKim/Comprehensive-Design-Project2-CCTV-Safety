@@ -98,6 +98,7 @@
 
 | 문서 | 내용 |
 | --- | --- |
+| [자동 품질 검사](quality-gate.md) | 배포 후 서버 위치·추적·경고 비교, 실패 대응과 기준 변경 절차 |
 | [서버 단계별 처리 시간 측정](specs/server-profiling.md) | `timings_ms`로 느린 구간 찾는 방법 |
 | [보호구 연동 녹화 재생](specs/ppe-integration-replay.md) | 엣지→서버→화면 보호구 연결 재생 결과 (v93·v94) |
 | [v95 재생 합격 기준](specs/v95-check.md) | 11/25 촬영 전 서버 설정 합격 기준 |
